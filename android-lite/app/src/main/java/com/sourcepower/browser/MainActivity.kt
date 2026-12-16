@@ -92,6 +92,21 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 501) {
+            val r = pendingPermRequest
+            pendingPermRequest = null
+            if (r == null) return
+            if (grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+                r.grant(r.resources)
+            } else {
+                r.deny()
+                Toast.makeText(this, "未授予系统权限，站点无法使用摄像头 / 麦克风", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -786,25 +801,6 @@ class MainActivity : Activity() {
                         ed.apply()
                         Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
                     }
-                } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
-            } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun alert(t: String, m: String) {
-        AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("确定", null).show()
-    }
-
-    override fun onBackPressed() {
-        if (this::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
-    }
-
-    override fun onDestroy() {
-        try { io.shutdown() } catch (e: Exception) {}
-        super.onDestroy()
-    }
-}
-        }
                 } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
             } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
         }
