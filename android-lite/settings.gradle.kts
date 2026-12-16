@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SourcePowerLite"
+rootProject.name = "SprxLite"
 include(":app")

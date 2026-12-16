@@ -1,19 +1,30 @@
 package com.sourcepower.browser
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.text.InputType
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,11 +35,18 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
+/**
+ * Sprx · 极简版浏览器（系统 WebView 内核）
+ * UI 规范：白底 + 黑色线条边框，无彩色、无阴影、无圆角（与源能搜索引擎 UI 一致）
+ */
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
@@ -38,21 +56,36 @@ class MainActivity : Activity() {
 
     private val api = "https://sprx.us.ci"
     private val homeUrl = "file:///android_asset/home.html"
-    private val searchUrl = "https://sprx.us.ci/search?q="
 
     private val tabs = ArrayList<Tab>()
     private var cur = 0
+    private var incognito = false
     private val io = Executors.newSingleThreadExecutor()
-    private val prefs by lazy { getSharedPreferences("sp_browser", Context.MODE_PRIVATE) }
+    private val prefs by lazy { getSharedPreferences("sprx", Context.MODE_PRIVATE) }
 
     data class Tab(var url: String = "file:///android_asset/home.html", var title: String = "首页")
+
+    // 广告 / 追踪拦截
+    private val blockHosts = setOf(
+        "doubleclick.net", "google-analytics.com", "googletagmanager.com", "googlesyndication.com",
+        "facebook.com/tr", "hm.baidu.com", "pos.baidu.com", "cnzz.com", "umeng.com", "tanx.com",
+        "adservice.google.com", "ads.twitter.com", "analytics.toutiao.com", "gdt.qq.com"
+    )
+
+    private val engineNames = arrayOf("源能搜索", "百度", "必应", "Google", "自定义…")
+    private val engineTemplates = arrayOf(
+        "https://sprx.us.ci/search?q=%s",
+        "https://www.baidu.com/s?wd=%s",
+        "https://www.bing.com/search?q=%s",
+        "https://www.google.com/search?q=%s"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
         tabs.add(Tab())
         cur = 0
-        openTab(0, false)
+        openTab(0)
         handleIntent(intent)
     }
 
@@ -62,64 +95,74 @@ class MainActivity : Activity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val data = intent?.data
-        if (data != null) {
-            val u = data.toString()
-            if (u.startsWith("http://") || u.startsWith("https://")) loadUrl(u)
-        }
+        val data = intent?.data ?: return
+        val u = data.toString()
+        if (u.startsWith("http://") || u.startsWith("https://")) loadUrl(u)
     }
 
+    // ---------------- 线条风格工具 ----------------
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private fun lineBg(stroke: Int = Color.BLACK, w: Int = 1, fill: Int = Color.WHITE): GradientDrawable {
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.RECTANGLE
+        g.setColor(fill)
+        g.setStroke(dp(w), stroke)
+        g.cornerRadius = 0f
+        return g
+    }
+
+    private fun toolBtn(text: String, w: Int = 38, size: Float = 17f, act: () -> Unit): TextView {
+        val b = TextView(this)
+        b.text = text
+        b.textSize = size
+        b.gravity = Gravity.CENTER
+        b.setTextColor(Color.BLACK)
+        b.layoutParams = LinearLayout.LayoutParams(dp(w), dp(42))
+        b.setOnClickListener { act() }
+        return b
+    }
+
+    // ---------------- UI ----------------
     private fun buildUi() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.WHITE)
 
-        // 顶部工具栏
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setBackgroundColor(Color.WHITE)
         bar.setPadding(dp(4), dp(4), dp(4), dp(4))
 
-        fun toolBtn(text: String, w: Int = 36, act: () -> Unit): TextView {
-            val b = TextView(this)
-            b.text = text
-            b.textSize = 18f
-            b.gravity = Gravity.CENTER
-            b.setTextColor(Color.BLACK)
-            b.layoutParams = LinearLayout.LayoutParams(dp(w), dp(40))
-            b.setOnClickListener { act() }
-            return b
-        }
-
-        bar.addView(toolBtn("◀") { if (webView.canGoBack()) webView.goBack() })
-        bar.addView(toolBtn("▶") { if (webView.canGoForward()) webView.goForward() })
+        bar.addView(toolBtn("‹") { if (webView.canGoBack()) webView.goBack() })
+        bar.addView(toolBtn("›") { if (webView.canGoForward()) webView.goForward() })
         bar.addView(toolBtn("⌂") { loadUrl(homeUrl) })
 
         urlBar = EditText(this)
         urlBar.hint = "搜索或输入网址"
+        urlBar.hintTextColor = Color.parseColor("#999999")
+        urlBar.setTextColor(Color.BLACK)
         urlBar.textSize = 14f
         urlBar.setSingleLine(true)
         urlBar.setSelectAllOnFocus(true)
         urlBar.setBackgroundColor(Color.TRANSPARENT)
-        urlBar.layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+        urlBar.setPadding(dp(8), 0, dp(8), 0)
+        urlBar.layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+        urlBar.background = lineBg(Color.BLACK, 1, Color.WHITE)
         urlBar.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
         urlBar.setOnEditorActionListener { _, _, _ -> smartGo(urlBar.text.toString()); true }
         bar.addView(urlBar)
 
-        tabBtn = toolBtn("1", 30) { showTabs() }
+        tabBtn = toolBtn("1", 34) { showTabs() }
         bar.addView(tabBtn)
-        bar.addView(toolBtn("⋮", 30) { showMenu() })
-
+        bar.addView(toolBtn("⋮", 34) { showMenu() })
         root.addView(bar)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         progressBar.max = 100
         progressBar.visibility = View.GONE
-        root.addView(progressBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
+        root.addView(progressBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
 
         webView = WebView(this)
         webView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -134,58 +177,94 @@ class MainActivity : Activity() {
         s.displayZoomControls = false
         s.loadWithOverviewMode = true
         s.useWideViewPort = true
+        s.blockNetworkImage = !prefs.getBoolean("loadImages", true)
+        val ua = prefs.getString("ua", "");
+        s.userAgentString = if (ua.isNullOrEmpty()) s.userAgentString + " Sprx/1.0" else ua
         s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        s.userAgentString = s.userAgentString + " SourcePowerBrowser/1.0-Lite"
         CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !prefs.getBoolean("block3p", true))
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (url != null) {
-                    if (cur in tabs.indices) {
-                        tabs[cur].url = url
-                        tabs[cur].title = view?.title ?: ""
-                    }
-                    if (url != homeUrl) urlBar.setText(url)
-                    if (url.startsWith("http")) addHistory(url, view?.title ?: "")
-                    tabBtn.text = tabs.size.toString()
+                if (url == null) return
+                if (cur in tabs.indices) {
+                    tabs[cur].url = url
+                    tabs[cur].title = view?.title ?: ""
                 }
+                if (url != homeUrl) urlBar.setText(url)
+                if (url.startsWith("http") && !incognito) addHistory(url, view?.title ?: "")
+                tabBtn.text = tabs.size.toString()
+                applyDarkMode()
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val u = request?.url?.toString() ?: return null
+                for (h in blockHosts) if (u.contains(h, ignoreCase = true)) {
+                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                return null
             }
         }
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 super.onProgressChanged(view, newProgress)
-                if (newProgress >= 100) {
-                    progressBar.visibility = View.GONE
-                } else {
-                    progressBar.visibility = View.VISIBLE
-                    progressBar.progress = newProgress
-                }
+                if (newProgress >= 100) progressBar.visibility = View.GONE
+                else { progressBar.visibility = View.VISIBLE; progressBar.progress = newProgress }
             }
         }
+
         webView.setDownloadListener { url, _, _, _, _ ->
             try {
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-                val req = android.app.DownloadManager.Request(Uri.parse(url))
-                req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                dm.enqueue(req)
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                val req = DownloadManager.Request(Uri.parse(url))
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                val id = dm.enqueue(req)
+                val arr = JSONArray(prefs.getString("downloads", "[]"))
+                val o = JSONObject(); o.put("url", url); o.put("id", id); o.put("t", System.currentTimeMillis())
+                arr.put(o)
+                prefs.edit().putString("downloads", arr.toString()).apply()
                 Toast.makeText(this, "开始下载", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(this, "下载失败", Toast.LENGTH_SHORT).show()
             }
         }
+
+        // 手势：左右滑动前进 / 后退
+        val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent?, vx: Float, vy: Float): Boolean {
+                if (e1 == null || e2 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (Math.abs(dx) > 120 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                    if (dx > 0) { if (webView.canGoBack()) webView.goBack() }
+                    else { if (webView.canGoForward()) webView.goForward() }
+                    return true
+                }
+                return false
+            }
+        })
+        webView.setOnTouchListener { _, ev -> gd.onTouchEvent(ev); false }
     }
 
-    private fun openTab(i: Int, load: Boolean = true) {
+    private fun applyDarkMode() {
+        val dark = prefs.getBoolean("dark", false)
+        if (dark) {
+            webView.evaluateJavascript("document.documentElement.style.filter='invert(1) hue-rotate(180deg)';" +
+                "document.body&&(document.body.style.background='#000');", null)
+        } else {
+            webView.evaluateJavascript("document.documentElement.style.filter='';", null)
+        }
+    }
+
+    // ---------------- 标签页 ----------------
+    private fun openTab(i: Int) {
         if (i !in tabs.indices) return
         cur = i
         tabBtn.text = tabs.size.toString()
-        if (load) {
-            val t = tabs[cur]
-            if (t.url.startsWith("http")) loadUrl(t.url) else loadUrl(homeUrl)
-        } else {
-            loadUrl(tabs[cur].url)
-        }
+        val t = tabs[cur]
+        loadUrl(if (t.url.startsWith("http")) t.url else homeUrl)
     }
 
     private fun newTab() {
@@ -205,11 +284,16 @@ class MainActivity : Activity() {
         if (t.isEmpty()) return
         val target = when {
             t.startsWith("http://") || t.startsWith("https://") -> t
-            t == "about:blank" -> t
-            t.contains(" ") || !t.contains(".") -> searchUrl + URLEncoder.encode(t, "UTF-8")
+            t.contains(" ") || !t.contains(".") -> searchUrl(t)
             else -> "https://" + t
         }
         loadUrl(target)
+    }
+
+    private fun searchUrl(q: String): String {
+        val idx = prefs.getInt("engine", 0)
+        val tpl = if (idx == 4) prefs.getString("engineCustom", engineTemplates[0])!! else engineTemplates[idx]
+        return tpl.replace("%s", URLEncoder.encode(q, "UTF-8"))
     }
 
     private fun showTabs() {
@@ -227,70 +311,53 @@ class MainActivity : Activity() {
     private fun closeCurTab() {
         if (tabs.isEmpty()) return
         tabs.removeAt(cur)
-        if (tabs.isEmpty()) {
-            tabs.add(Tab())
-            cur = 0
-        } else if (cur >= tabs.size) cur = tabs.size - 1
+        if (tabs.isEmpty()) { tabs.add(Tab()); cur = 0 }
+        else if (cur >= tabs.size) cur = tabs.size - 1
         openTab(cur)
     }
 
     private fun showMenu() {
-        val items = arrayOf("新标签页", "刷新", "书签", "历史记录", "添加书签", "设置", "分享此页")
-        AlertDialog.Builder(this).setTitle("菜单").setItems(items) { _, which ->
+        val items = arrayOf("新标签页", "标签页", "刷新", "书签", "历史记录", "添加书签", "页内查找", "翻译本页", "截图", "分享此页", "搜索联想", "无痕模式：" + (if (incognito) "开" else "关"), "设置")
+        AlertDialog.Builder(this).setTitle("Sprx").setItems(items) { _, which ->
             when (which) {
                 0 -> newTab()
-                1 -> webView.reload()
-                2 -> showBookmarks()
-                3 -> showHistory()
-                4 -> addBookmark()
-                5 -> showSettings()
-                6 -> shareCurrent()
+                1 -> showTabs()
+                2 -> webView.reload()
+                3 -> showBookmarks()
+                4 -> showHistory()
+                5 -> addBookmark()
+                6 -> findInPage()
+                7 -> translatePage()
+                8 -> screenshot()
+                9 -> shareCurrent()
+                10 -> showSuggest()
+                11 -> { incognito = !incognito; Toast.makeText(this, "无痕模式：" + (if (incognito) "开" else "关"), Toast.LENGTH_SHORT).show() }
+                12 -> showSettings()
             }
         }.show()
     }
 
-    private fun shareCurrent() {
-        val u = webView.url ?: return
-        try {
-            val i = Intent(Intent.ACTION_SEND)
-            i.type = "text/plain"
-            i.putExtra(Intent.EXTRA_TEXT, u)
-            startActivity(Intent.createChooser(i, "分享"))
-        } catch (e: Exception) {}
-    }
-
-    // ---------- 书签 / 历史 ----------
-    private fun getBookmarks(): JSONArray {
-        return try { JSONArray(prefs.getString("bookmarks", "[]")) } catch (e: Exception) { JSONArray() }
-    }
-
-    private fun saveBookmarks(a: JSONArray) {
-        prefs.edit().putString("bookmarks", a.toString()).apply()
-    }
+    // ---------------- 书签 / 历史 ----------------
+    private fun getArr(key: String): JSONArray = try { JSONArray(prefs.getString(key, "[]")) } catch (e: Exception) { JSONArray() }
+    private fun saveArr(key: String, a: JSONArray) { prefs.edit().putString(key, a.toString()).apply() }
 
     private fun addBookmark() {
         val u = webView.url ?: return
         if (u == homeUrl) return
-        val title = webView.title ?: u
-        val a = getBookmarks()
-        for (i in 0 until a.length()) {
-            if (a.optJSONObject(i)?.optString("url") == u) {
-                Toast.makeText(this, "已在书签中", Toast.LENGTH_SHORT).show()
-                return
-            }
+        val a = getArr("bookmarks")
+        for (i in 0 until a.length()) if (a.optJSONObject(i)?.optString("url") == u) {
+            Toast.makeText(this, "已在书签中", Toast.LENGTH_SHORT).show(); return
         }
-        val o = JSONObject(); o.put("title", title); o.put("url", u)
-        a.put(o)
-        saveBookmarks(a)
+        val o = JSONObject(); o.put("title", webView.title ?: u); o.put("url", u)
+        a.put(o); saveArr("bookmarks", a)
         Toast.makeText(this, "已添加书签", Toast.LENGTH_SHORT).show()
     }
 
     private fun showBookmarks() {
-        val a = getBookmarks()
+        val a = getArr("bookmarks")
         if (a.length() == 0) {
-            AlertDialog.Builder(this).setTitle("书签").setMessage("还没有书签。可在菜单里添加当前页面。")
-                .setPositiveButton("确定", null).show()
-            return
+            AlertDialog.Builder(this).setTitle("书签").setMessage("还没有书签")
+                .setPositiveButton("确定", null).show(); return
         }
         val items = ArrayList<String>()
         for (i in 0 until a.length()) {
@@ -298,37 +365,61 @@ class MainActivity : Activity() {
             items.add((o.optString("title").ifBlank { o.optString("url") }) + "\n" + o.optString("url"))
         }
         AlertDialog.Builder(this).setTitle("书签").setItems(items.toTypedArray()) { _, which ->
-            val o = a.optJSONObject(which) ?: return@setItems
-            loadUrl(o.optString("url"))
-        }.setNeutralButton("添加当前页") { _, _ -> addBookmark() }.show()
+            a.optJSONObject(which)?.optString("url")?.let { loadUrl(it) }
+        }.setNeutralButton("导出/导入") { _, _ -> bookmarksIo() }.show()
     }
 
-    private fun getHistory(): JSONArray {
-        return try { JSONArray(prefs.getString("history", "[]")) } catch (e: Exception) { JSONArray() }
+    private fun bookmarksIo() {
+        val a = getArr("bookmarks")
+        val sb = StringBuilder("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n")
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            sb.append("<DT><A HREF=\"").append(o.optString("url")).append("\">").append(o.optString("title")).append("</A>\n")
+        }
+        sb.append("</DL><p>")
+        val items = arrayOf("导出书签（分享 HTML）", "从剪贴板导入书签")
+        AlertDialog.Builder(this).setTitle("书签导入导出").setItems(items) { _, which ->
+            if (which == 0) {
+                val i = Intent(Intent.ACTION_SEND); i.type = "text/html"
+                i.putExtra(Intent.EXTRA_TEXT, sb.toString())
+                startActivity(Intent.createChooser(i, "导出书签"))
+            } else {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val txt = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
+                    val re = Regex("<a[^>]+href=\"([^\"]+)\"[^>]*>([^<]*)</a>", RegexOption.IGNORE_CASE)
+                    val out = getArr("bookmarks")
+                    var n = 0
+                    for (m in re.findAll(txt)) {
+                        val o = JSONObject(); o.put("url", m.groupValues[1]); o.put("title", m.groupValues[2])
+                        out.put(o); n++
+                    }
+                    saveArr("bookmarks", out)
+                    Toast.makeText(this, "已导入 $n 条书签", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { Toast.makeText(this, "导入失败", Toast.LENGTH_SHORT).show() }
+            }
+        }.show()
     }
 
     private fun addHistory(url: String, title: String) {
         try {
-            val a = getHistory()
-            val o = JSONObject()
-            o.put("url", url); o.put("title", title); o.put("t", System.currentTimeMillis())
+            val a = getArr("history")
             val out = JSONArray()
+            val o = JSONObject(); o.put("url", url); o.put("title", title); o.put("t", System.currentTimeMillis())
             out.put(o)
-            val limit = minOf(a.length(), 199)
-            for (i in 0 until limit) {
+            val lim = minOf(a.length(), 199)
+            for (i in 0 until lim) {
                 val x = a.optJSONObject(i) ?: continue
                 if (x.optString("url") != url) out.put(x)
             }
-            prefs.edit().putString("history", out.toString()).apply()
+            saveArr("history", out)
         } catch (e: Exception) {}
     }
 
     private fun showHistory() {
-        val a = getHistory()
+        val a = getArr("history")
         if (a.length() == 0) {
-            AlertDialog.Builder(this).setTitle("历史记录").setMessage("暂无历史记录")
-                .setPositiveButton("确定", null).show()
-            return
+            AlertDialog.Builder(this).setTitle("历史记录").setMessage("暂无历史记录").setPositiveButton("确定", null).show(); return
         }
         val items = ArrayList<String>()
         for (i in 0 until a.length()) {
@@ -336,46 +427,102 @@ class MainActivity : Activity() {
             items.add((o.optString("title").ifBlank { o.optString("url") }).take(50) + "\n" + o.optString("url").take(80))
         }
         AlertDialog.Builder(this).setTitle("历史记录").setItems(items.toTypedArray()) { _, which ->
-            val o = a.optJSONObject(which) ?: return@setItems
-            loadUrl(o.optString("url"))
-        }.setNeutralButton("清空历史") { _, _ ->
-            prefs.edit().putString("history", "[]").apply()
-            Toast.makeText(this, "已清空历史", Toast.LENGTH_SHORT).show()
+            a.optJSONObject(which)?.optString("url")?.let { loadUrl(it) }
+        }.setNeutralButton("清空") { _, _ ->
+            saveArr("history", JSONArray()); Toast.makeText(this, "已清空历史", Toast.LENGTH_SHORT).show()
         }.show()
     }
 
-    // ---------- HTTP ----------
+    // ---------------- 页内工具 ----------------
+    private fun findInPage() {
+        val et = EditText(this); et.hint = "要查找的文字"
+        AlertDialog.Builder(this).setTitle("页内查找").setView(et)
+            .setPositiveButton("查找") { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) webView.findAllAsync(t)
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun translatePage() {
+        webView.evaluateJavascript("(document.body?document.body.innerText:'').slice(0,1200)") { v ->
+            var text = v ?: ""
+            text = text.trim().trim('"').replace("\\n", "\n").replace("\\\"", "\"")
+            if (text.length < 2) { Toast.makeText(this, "没有可翻译的文本", Toast.LENGTH_SHORT).show(); return@evaluateJavascript }
+            val body = text.take(1000)
+            http("GET", "/api/translate?q=" + URLEncoder.encode(body, "UTF-8") + "&to=zh", null, null) { code, resp ->
+                try {
+                    val j = JSONObject(resp)
+                    if (j.optBoolean("ok")) {
+                        AlertDialog.Builder(this).setTitle("翻译（→ 中文）").setMessage(j.optString("text")).setPositiveButton("确定", null).show()
+                    } else Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    private fun screenshot() {
+        try {
+            val bmp = Bitmap.createBitmap(webView.width, webView.height, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp)
+            webView.draw(cv)
+            val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+            val f = File(dir, "sprx_" + System.currentTimeMillis() + ".png")
+            FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            Toast.makeText(this, "截图已保存：" + f.absolutePath, Toast.LENGTH_LONG).show()
+        } catch (e: Exception) { Toast.makeText(this, "截图失败", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun shareCurrent() {
+        val u = webView.url ?: return
+        val i = Intent(Intent.ACTION_SEND); i.type = "text/plain"; i.putExtra(Intent.EXTRA_TEXT, u)
+        startActivity(Intent.createChooser(i, "分享"))
+    }
+
+    private fun showSuggest() {
+        val q = urlBar.text.toString().trim()
+        if (q.isEmpty()) return
+        http("GET", "/api/suggest?q=" + URLEncoder.encode(q, "UTF-8"), null, null) { code, text ->
+            if (code == 200) {
+                try {
+                    val arr = JSONObject(text).optJSONArray("items")
+                    if (arr == null || arr.length() == 0) { Toast.makeText(this, "没有联想词", Toast.LENGTH_SHORT).show(); return@http }
+                    val items = ArrayList<String>()
+                    for (i in 0 until arr.length()) {
+                        val it = arr.opt(i)
+                        items.add(if (it is JSONObject) it.optString("q", it.optString("t", it.toString())) else it.toString())
+                    }
+                    AlertDialog.Builder(this).setTitle("搜索联想").setItems(items.toTypedArray()) { _, w ->
+                        loadUrl(searchUrl(items[w]))
+                    }.show()
+                } catch (e: Exception) {}
+            }
+        }
+    }
+
+    // ---------------- 网络 ----------------
     private fun http(method: String, path: String, body: String?, token: String?, cb: (Int, String) -> Unit) {
         io.execute {
-            var code = 0
-            var text = ""
+            var code = 0; var text = ""
             try {
                 val c = URL(api + path).openConnection() as HttpURLConnection
                 c.requestMethod = method
-                c.connectTimeout = 15000
-                c.readTimeout = 25000
+                c.connectTimeout = 15000; c.readTimeout = 25000
                 c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                c.setRequestProperty("User-Agent", "SourcePowerBrowser/1.0-Lite")
+                c.setRequestProperty("User-Agent", "Sprx/1.0")
                 if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
-                if (body != null) {
-                    c.doOutput = true
-                    c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                }
+                if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) } }
                 code = c.responseCode
                 val s = if (code in 200..299) c.inputStream else c.errorStream
                 text = s?.bufferedReader()?.use { it.readText() } ?: ""
-            } catch (e: Exception) {
-                text = e.toString()
-            }
+            } catch (e: Exception) { text = e.toString() }
             runOnUiThread { cb(code, text) }
         }
     }
 
-    // ---------- 设置 / 账号 ----------
+    // ---------------- 设置 ----------------
     private fun showSettings() {
         val user = prefs.getString("user", null)
-        val items = ArrayList<String>()
-        val acts = ArrayList<() -> Unit>()
+        val items = ArrayList<String>(); val acts = ArrayList<() -> Unit>()
         items.add("账号：" + (user ?: "未登录")); acts.add { showAuth(false) }
         items.add("登录 SourcePower 账号"); acts.add { showAuth(false) }
         items.add("注册 SourcePower 账号"); acts.add { showAuth(true) }
@@ -384,84 +531,121 @@ class MainActivity : Activity() {
             items.add("从云端拉取数据"); acts.add { syncDown() }
             items.add("退出登录"); acts.add { doLogout() }
         }
-        items.add("书签"); acts.add { showBookmarks() }
-        items.add("历史记录"); acts.add { showHistory() }
-        items.add("清除浏览数据"); acts.add { clearBrowsingData() }
-        items.add("关于源能浏览器"); acts.add { showAbout() }
-        AlertDialog.Builder(this).setTitle("设置").setItems(items.toTypedArray()) { _, which ->
-            acts[which]()
+        items.add("搜索引擎：" + engineNames[prefs.getInt("engine", 0)]); acts.add { chooseEngine() }
+        items.add("夜间模式：" + (if (prefs.getBoolean("dark", false)) "开" else "关")); acts.add {
+            prefs.edit().putBoolean("dark", !prefs.getBoolean("dark", false)).apply(); applyDarkMode()
+        }
+        items.add("加载图片：" + (if (prefs.getBoolean("loadImages", true)) "开" else "关")); acts.add {
+            val on = !prefs.getBoolean("loadImages", true)
+            prefs.edit().putBoolean("loadImages", on).apply()
+            webView.settings.blockNetworkImage = !on
+        }
+        items.add("自定义 User-Agent"); acts.add { editUa() }
+        items.add("下载记录"); acts.add { showDownloads() }
+        items.add("清除浏览数据"); acts.add { clearAll() }
+        items.add("关于 Sprx"); acts.add { showAbout() }
+        AlertDialog.Builder(this).setTitle("设置").setItems(items.toTypedArray()) { _, which -> acts[which]() }.show()
+    }
+
+    private fun chooseEngine() {
+        val idx = prefs.getInt("engine", 0)
+        AlertDialog.Builder(this).setTitle("搜索引擎").setSingleChoiceItems(engineNames, idx) { d, w ->
+            if (w == 4) {
+                val et = EditText(this); et.hint = "URL 模板，用 %s 代表关键词"
+                et.setText(prefs.getString("engineCustom", engineTemplates[0]))
+                AlertDialog.Builder(this).setTitle("自定义搜索引擎").setView(et)
+                    .setPositiveButton("保存") { _, _ ->
+                        prefs.edit().putInt("engine", 4).putString("engineCustom", et.text.toString().trim()).apply()
+                    }.setNegativeButton("取消", null).show()
+            } else {
+                prefs.edit().putInt("engine", w).apply()
+            }
+            d.dismiss()
         }.show()
     }
 
+    private fun editUa() {
+        val et = EditText(this); et.hint = "留空恢复默认"
+        et.setText(prefs.getString("ua", ""))
+        AlertDialog.Builder(this).setTitle("自定义 User-Agent").setView(et)
+            .setPositiveButton("保存") { _, _ ->
+                val v = et.text.toString().trim()
+                prefs.edit().putString("ua", v).apply()
+                if (v.isEmpty()) {
+                    webView.settings.userAgentString = webView.settings.userAgentString.substringBefore(" Sprx/") + " Sprx/1.0"
+                } else webView.settings.userAgentString = v
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showDownloads() {
+        val a = getArr("downloads")
+        if (a.length() == 0) { AlertDialog.Builder(this).setTitle("下载记录").setMessage("暂无下载记录").setPositiveButton("确定", null).show(); return }
+        val items = ArrayList<String>()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            items.add(o.optString("url"))
+        }
+        AlertDialog.Builder(this).setTitle("下载记录").setItems(items.toTypedArray()) { _, _ -> }.show()
+    }
+
+    private fun clearAll() {
+        AlertDialog.Builder(this).setTitle("清除浏览数据").setMessage("清除历史记录、书签、下载记录、Cookie 与缓存（账号登录保留）")
+            .setPositiveButton("清除") { _, _ ->
+                prefs.edit().putString("history", "[]").putString("bookmarks", "[]").putString("downloads", "[]").apply()
+                CookieManager.getInstance().removeAllCookies(null)
+                webView.clearCache(true); webView.clearHistory()
+                Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show()
+                loadUrl(homeUrl)
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showAbout() {
+        AlertDialog.Builder(this).setTitle("Sprx").setMessage("Sprx · 极简版\n基于系统 WebView 内核\n默认搜索引擎：源能搜索 SourcePower（sprx.us.ci）\n支持 SourcePower 账号云同步\n版本 1.0.0")
+            .setPositiveButton("确定", null).show()
+    }
+
     private fun showAuth(isReg: Boolean) {
-        val ll = LinearLayout(this)
-        ll.orientation = LinearLayout.VERTICAL
-        val pad = dp(18)
-        ll.setPadding(pad, dp(8), pad, 0)
-        val u = EditText(this); u.hint = "用户名（3-20 位字母/数字/下划线/中文）"
+        val ll = LinearLayout(this); ll.orientation = LinearLayout.VERTICAL; ll.setPadding(dp(16), dp(8), dp(16), 0)
+        val u = EditText(this); u.hint = "用户名（3-20 位）"
         val p = EditText(this); p.hint = "密码（6-64 位）"
         p.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         val c = EditText(this); c.hint = "确认密码"
         c.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        ll.addView(u); ll.addView(p)
-        if (isReg) ll.addView(c)
-
-        AlertDialog.Builder(this)
-            .setTitle(if (isReg) "注册 SourcePower 账号" else "登录 SourcePower 账号")
+        ll.addView(u); ll.addView(p); if (isReg) ll.addView(c)
+        AlertDialog.Builder(this).setTitle(if (isReg) "注册 SourcePower 账号" else "登录 SourcePower 账号")
             .setView(ll)
             .setPositiveButton(if (isReg) "注册" else "登录") { _, _ ->
-                val un = u.text.toString().trim()
-                val pw = p.text.toString()
-                val cf = c.text.toString()
-                if (un.isEmpty() || pw.isEmpty()) {
-                    alert("提示", "请填写用户名和密码")
-                } else if (isReg && pw != cf) {
-                    alert("提示", "两次输入的密码不一致")
-                } else if (isReg && pw.length < 6) {
-                    alert("提示", "密码长度需为 6-64 位")
-                } else {
-                    val obj = JSONObject()
-                    obj.put("username", un); obj.put("password", pw)
+                val un = u.text.toString().trim(); val pw = p.text.toString(); val cf = c.text.toString()
+                if (un.isEmpty() || pw.isEmpty()) alert("提示", "请填写用户名和密码")
+                else if (isReg && pw != cf) alert("提示", "两次输入的密码不一致")
+                else if (isReg && pw.length < 6) alert("提示", "密码长度需为 6-64 位")
+                else {
+                    val obj = JSONObject(); obj.put("username", un); obj.put("password", pw)
                     if (isReg) obj.put("confirm", cf)
                     http("POST", if (isReg) "/api/auth/register" else "/api/auth/login", obj.toString(), null) { code, text ->
                         try {
                             val j = JSONObject(text)
                             if (j.optBoolean("ok")) {
-                                val uo = j.optJSONObject("user")
-                                prefs.edit()
-                                    .putString("token", j.optString("token"))
-                                    .putString("user", uo?.optString("username") ?: un)
-                                    .apply()
+                                prefs.edit().putString("token", j.optString("token")).putString("user", j.optJSONObject("user")?.optString("username") ?: un).apply()
                                 Toast.makeText(this, if (isReg) "注册成功，已登录" else "登录成功", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(this, j.optString("error", "操作失败"), Toast.LENGTH_SHORT).show()
-                            }
-                        } catch (e: Exception) {
-                            Toast.makeText(this, "网络异常（$code）", Toast.LENGTH_SHORT).show()
-                        }
+                            } else Toast.makeText(this, j.optString("error", "操作失败"), Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) { Toast.makeText(this, "网络异常（$code）", Toast.LENGTH_SHORT).show() }
                     }
                 }
-            }
-            .setNegativeButton("取消", null)
-            .show()
+            }.setNegativeButton("取消", null).show()
     }
 
     private fun doLogout() {
-        val token = prefs.getString("token", null)
-        if (token != null) http("POST", "/api/auth/logout", null, token) { _, _ -> }
+        prefs.getString("token", null)?.let { t -> http("POST", "/api/auth/logout", null, t) { _, _ -> } }
         prefs.edit().remove("token").remove("user").apply()
         Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show()
     }
 
     private fun syncUp() {
-        val token = prefs.getString("token", null)
-        if (token == null) { showAuth(false); return }
+        val token = prefs.getString("token", null) ?: run { showAuth(false); return }
         val obj = JSONObject()
-        obj.put("bookmarks", getBookmarks())
-        obj.put("history", getHistory())
-        val st = JSONObject()
-        st.put("searchEngine", "sourcepower")
-        st.put("homeUrl", searchUrl)
+        obj.put("bookmarks", getArr("bookmarks")); obj.put("history", getArr("history"))
+        val st = JSONObject(); st.put("searchEngine", engineNames[prefs.getInt("engine", 0)])
         obj.put("settings", st)
         http("PUT", "/api/sync", obj.toString(), token) { code, text ->
             if (code == 200) Toast.makeText(this, "已上传到云端", Toast.LENGTH_SHORT).show()
@@ -470,61 +654,30 @@ class MainActivity : Activity() {
     }
 
     private fun syncDown() {
-        val token = prefs.getString("token", null)
-        if (token == null) { showAuth(false); return }
+        val token = prefs.getString("token", null) ?: run { showAuth(false); return }
         http("GET", "/api/sync", null, token) { code, text ->
             if (code == 200) {
                 try {
-                    val j = JSONObject(text)
-                    val d = j.optJSONObject("data")
-                    if (d == null) {
-                        Toast.makeText(this, "云端暂无数据", Toast.LENGTH_SHORT).show()
-                    } else {
-                        val b = d.optJSONArray("bookmarks")
-                        val h = d.optJSONArray("history")
+                    val d = JSONObject(text).optJSONObject("data")
+                    if (d == null) Toast.makeText(this, "云端暂无数据", Toast.LENGTH_SHORT).show()
+                    else {
                         val ed = prefs.edit()
-                        if (b != null) ed.putString("bookmarks", b.toString())
-                        if (h != null) ed.putString("history", h.toString())
+                        d.optJSONArray("bookmarks")?.let { ed.putString("bookmarks", it.toString()) }
+                        d.optJSONArray("history")?.let { ed.putString("history", it.toString()) }
                         ed.apply()
                         Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
                     }
-                } catch (e: Exception) {
-                    Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
-            }
+                } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
+            } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun clearBrowsingData() {
-        AlertDialog.Builder(this).setTitle("清除浏览数据")
-            .setMessage("将清除历史记录、书签、Cookie 与缓存。账号登录状态保留。")
-            .setPositiveButton("清除") { _, _ ->
-                prefs.edit().putString("history", "[]").putString("bookmarks", "[]").apply()
-                CookieManager.getInstance().removeAllCookies(null)
-                webView.clearCache(true)
-                webView.clearHistory()
-                Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show()
-                loadUrl(homeUrl)
-            }
-            .setNegativeButton("取消", null).show()
-    }
-
-    private fun showAbout() {
-        alert("源能浏览器 · 极简版", "基于系统 WebView 内核。\n默认搜索引擎：源能搜索 SourcePower（sprx.us.ci）。\n支持 SourcePower 账号与云端同步。\n\n版本 1.0.0")
-    }
-
-    private fun alert(title: String, msg: String) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("确定", null).show()
+    private fun alert(t: String, m: String) {
+        AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("确定", null).show()
     }
 
     override fun onBackPressed() {
-        if (this::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
-        }
+        if (this::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {

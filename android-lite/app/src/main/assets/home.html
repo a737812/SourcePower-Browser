@@ -3,46 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>源能浏览器</title>
+<title>Sprx</title>
 <style>
-  :root { color-scheme: light; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; padding: 0; background: #fff; color: #111;
+  html, body { margin: 0; padding: 0; background: #fff; color: #000;
     font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif; }
-  .wrap { max-width: 560px; margin: 0 auto; padding: 16vh 24px 40px; text-align: center; }
-  .logo { width: 44px; height: 44px; border: 2px solid #000; margin: 0 auto 18px; display: grid; place-items: center; }
-  .logo svg { width: 26px; height: 26px; }
-  h1 { font-size: 15px; font-weight: 500; letter-spacing: .32em; text-indent: .32em; color: #888; margin: 0 0 26px; }
-  form { margin: 0 0 26px; }
-  input[type=search] { width: 100%; height: 48px; border: 2px solid #000; border-radius: 0; padding: 0 16px;
-    font-size: 16px; background: #fff; color: #111; outline: none; -webkit-appearance: none; appearance: none; }
-  input[type=search]::placeholder { color: #aaa; }
-  .quick { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-  .quick a { border: 1px solid #ddd; color: #333; text-decoration: none; font-size: 13px; padding: 8px 14px; }
-  .quick a:active { border-color: #000; color: #000; }
-  .foot { margin-top: 34px; font-size: 11px; color: #bbb; line-height: 1.9; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 14vh 24px 40px; text-align: center; }
+  .logo { width: 48px; height: 48px; margin: 0 auto 16px; }
+  .logo img { width: 100%; height: 100%; display: block; }
+  h1 { font-size: 14px; font-weight: 400; letter-spacing: .34em; text-indent: .34em; color: #888; margin: 0 0 24px; }
+  form { margin: 0 0 22px; }
+  input[type=search] { width: 100%; height: 46px; border: 1px solid #000; border-radius: 0; padding: 0 14px;
+    font-size: 16px; background: #fff; color: #000; outline: none; -webkit-appearance: none; appearance: none; }
+  input[type=search]::placeholder { color: #999; }
+  .quick { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .quick a { border: 1px solid #dcdcdc; color: #222; text-decoration: none; font-size: 13px; padding: 8px 14px; }
+  .quick a:active { border-color: #000; }
+  .foot { margin-top: 30px; font-size: 11px; color: #aaa; line-height: 1.9; letter-spacing: .08em; }
 </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
-        <rect x="2" y="2" width="28" height="28" fill="none" stroke="#000" stroke-width="2"/>
-        <circle cx="14" cy="14" r="5.5" fill="none" stroke="#000" stroke-width="2"/>
-        <line x1="17.9" y1="17.9" x2="23.5" y2="23.5" stroke="#000" stroke-width="2" stroke-linecap="square"/>
-      </svg>
-    </div>
-    <h1>源能搜索</h1>
+    <div class="logo"><img src="sprx.svg" alt="SP"></div>
+    <h1>SPRX</h1>
     <form action="https://sprx.us.ci/search" method="get">
-      <input type="search" name="q" placeholder="搜索全网内容…" autofocus autocomplete="off" enterkeyhint="search">
+      <input type="search" name="q" placeholder="使用源能搜索…" autofocus autocomplete="off" enterkeyhint="search">
     </form>
     <div class="quick">
-      <a href="https://sprx.us.ci/">搜索首页</a>
+      <a href="https://sprx.us.ci/">源能搜索</a>
       <a href="https://ai.sprx.us.ci/">AI 搜索</a>
       <a href="https://www.sprx.us.ci/">官网</a>
-      <a href="https://www.sprx.us.ci/docs">原理文档</a>
+      <a href="https://www.sprx.us.ci/docs">文档</a>
     </div>
-    <div class="foot">源能浏览器 · SourcePower Browser<br>自有索引的搜索引擎</div>
+    <div class="foot">Sprx · 极简版<br>默认搜索引擎：源能搜索 SourcePower</div>
   </div>
 </body>
 </html>
