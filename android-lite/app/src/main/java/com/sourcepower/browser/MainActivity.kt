@@ -536,15 +536,15 @@ class MainActivity : Activity() {
             val raw = try { JSONTokener(v ?: "[]").nextValue() as String } catch (e: Exception) { "[]" }
             val src = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
             if (src.length() == 0) { Toast.makeText(this, "没有可翻译的文本", Toast.LENGTH_SHORT).show(); return@evaluateJavascript }
-            val out = arrayOfNulls<String>(src.length())
-            translateBatches(src, 0, out)
+            val outputs = arrayOfNulls<String>(src.length())
+            translateBatches(src, 0, outputs)
         }
     }
 
-    private fun translateBatches(src: JSONArray, start: Int, out: Array<String?>) {
+    private fun translateBatches(src: JSONArray, start: Int, outputs: Array<String?>) {
         if (start >= src.length()) {
             val arr = JSONArray()
-            for (s in out) arr.put(s ?: "")
+            for (s in outputs) arr.put(s ?: "")
             val js = "(function(){var a=window.__sprxNodes||[],t=" + arr.toString() +
                 ";var c=0;for(var i=0;i<a.length&&i<t.length;i++){if(t[i]){a[i].nodeValue=t[i];c++;}}return c;})()"
             webView.evaluateJavascript(js) { _ ->
@@ -569,9 +569,9 @@ class MainActivity : Activity() {
                 if (j.optBoolean("ok")) {
                     val lines = j.optString("text").split("\n")
                     if (lines.size == idxs.size) {
-                        for (k in idxs.indices) out[idxs[k]] = lines[k]
+                        for (k in idxs.indices) outputs[idxs[k]] = lines[k]
                     } else {
-                        out[idxs[0]] = j.optString("text")
+                        outputs[idxs[0]] = j.optString("text")
                     }
                 } else Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }

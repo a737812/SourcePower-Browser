@@ -8,6 +8,9 @@ on:
       - 'android-lite/**'
       - '.github/workflows/android-lite.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -32,7 +35,9 @@ jobs:
 
       - name: Build debug APK
         working-directory: android-lite
-        run: gradle assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon > build.log 2>&1 || { grep -aE "^e: |error:|FAILED|What went wrong" build.log | head -40 | sed 's/^/::error::/' ; tail -3 build.log | sed 's/^/::error::/' ; exit 1; }
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

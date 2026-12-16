@@ -8,6 +8,9 @@ on:
       - 'app-win/**'
       - '.github/workflows/windows.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
