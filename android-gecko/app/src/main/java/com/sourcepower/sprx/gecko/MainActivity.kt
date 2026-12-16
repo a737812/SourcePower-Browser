@@ -158,22 +158,45 @@ class MainActivity : AppCompatActivity() {
         val s = GeckoSession(sb.build())
         s.open(runtime)
 
-        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(session: GeckoSession, url: String?) {
-                if (session === sessions.getOrNull(cur)) {
-                    urlBar.setText(url ?: "")
-                    urlBar.setSelection(urlBar.text.length)
+        // 站点权限：必须弹窗询问用户（地理位置 / 通知 / DRM 等）
+        s.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int>? {
+                val name = when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "地理位置"
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> "桌面通知"
+                    else -> "站点权限"
                 }
+                val res = GeckoResult<Int>()
+                runOnUiThread {
+                    try {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("站点权限请求")
+                            .setMessage("此站点请求：" + name + "\n是否允许？")
+                            .setPositiveButton("允许") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) }
+                            .setNegativeButton("拒绝") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+                            .setOnCancelListener { res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+                            .show()
+                    } catch (e: Exception) {
+                        res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                    }
+                }
+                return res
             }
         }
-        s.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onProgress(session: GeckoSession, progress: Int) {
-                if (session === sessions.getOrNull(cur)) {
-                    val w = contentWrap.width
-                    val lp = progressLine.layoutParams
-                    lp.width = if (progress >= 100) 0 else (w * progress / 100)
-                    progressLine.layoutParams = lp
-          ddCategory(Intent.CATEGORY_BROWSABLE)
+
+        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<GeckoSession.NavigationDelegate.AllowOrDeny>? {
+                val u = request.uri
+                val low = u.lowercase()
+                if (low.startsWith("http://") || low.startsWith("https://") || low.startsWith("about:") ||
+                    low.startsWith("file://") || low.startsWith("javascript:") || low.startsWith("data:")) return null
+                try {
+                    val it = if (low.startsWith("intent:")) Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
+                             else Intent(Intent.ACTION_VIEW, Uri.parse(u))
+                    it.addCategory(Intent.CATEGORY_BROWSABLE)
                     startActivity(it)
                 } catch (e: Exception) {
                     try {
@@ -195,6 +218,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onProgress(session: GeckoSession, progress: Int) {
                 if (session === sessions.getOrNull(cur)) {
@@ -208,6 +232,7 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.getBoolean("dark", false)) applyDark(session)
             }
         }
+
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {}
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
@@ -220,7 +245,6 @@ class MainActivity : AppCompatActivity() {
         attachCurrent()
         s.loadUri(url)
     }
-
     private fun attachCurrent() {
         geckoView.setSession(sessions[cur])
         tabBtn.text = sessions.size.toString()
