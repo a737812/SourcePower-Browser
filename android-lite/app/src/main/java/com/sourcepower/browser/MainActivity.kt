@@ -233,8 +233,8 @@ class MainActivity : Activity() {
 
         // 手势：左右滑动前进 / 后退
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent?, vx: Float, vy: Float): Boolean {
-                if (e1 == null || e2 == null) return false
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
                 if (Math.abs(dx) > 120 && Math.abs(dx) > Math.abs(dy) * 1.5) {
