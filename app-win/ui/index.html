@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sprx</title>
+<style>
+  :root{
+    --ink:#000; --ink2:#5a5a5a; --ink3:#9a9a9a; --line:#000; --line2:#e6e6e6; --bg:#fff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font:13px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;overflow:hidden}
+  button,input,select{font:inherit;color:inherit}
+  button{background:#fff;border:1px solid var(--line);padding:0;cursor:pointer;border-radius:0}
+  button:hover{border-color:#000;background:#fafafa}
+  button:active{background:#f0f0f0}
+  .app{display:flex;flex-direction:column;height:100%}
+
+  /* 标签条 */
+  #tabs{display:flex;align-items:stretch;height:30px;border-bottom:1px solid var(--line2);
+    background:#fff;overflow-x:auto;overflow-y:hidden;flex:0 0 auto}
+  .tab{display:flex;align-items:center;gap:6px;min-width:120px;max-width:220px;height:30px;
+    padding:0 8px;border-right:1px solid var(--line2);font-size:12px;color:var(--ink2);
+    cursor:default;flex:0 0 auto}
+  .tab.on{color:#000;box-shadow:inset 0 -2px 0 #000}
+  .tab .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tab .x{width:16px;height:16px;line-height:14px;text-align:center;border:1px solid transparent;color:var(--ink3)}
+  .tab .x:hover{border-color:#000;color:#000}
+  .tab .pv{font-size:10px;color:#000;border:1px solid #000;padding:0 2px;display:none}
+  .tab.private .pv{display:inline-block}
+  #newtab{width:30px;height:29px;border:0;border-right:1px solid var(--line2);font-size:15px;color:var(--ink2)}
+
+  /* 工具栏 */
+  #bar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid #000;flex:0 0 auto}
+  #bar .ico{width:32px;height:32px;font-size:15px;display:grid;place-items:center;flex:0 0 auto}
+  #omni{flex:1;height:32px;border:1px solid #000;background:#fff;padding:0 10px;outline:none;min-width:120px}
+  #omni:focus{border-width:1px;box-shadow:none}
+  #prog{height:1px;background:#000;width:0;transition:width .12s linear;flex:0 0 auto;align-self:flex-start}
+
+  /* AI 条 */
+  #aistrip{display:none;border-bottom:1px solid #000;padding:10px 12px;font-size:12.5px;
+    line-height:1.75;max-height:26vh;overflow:auto;background:#fff}
+  #aistrip.show{display:block}
+  #aistrip .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  #aistrip .hd b{font-weight:500;letter-spacing:.08em;font-size:11px;color:var(--ink2)}
+  #aistrip .hd button{margin-left:auto;width:22px;height:22px;font-size:11px}
+
+  /* 内容区 */
+  #host{position:relative;flex:1;min-height:0;background:#fff}
+  webview{position:absolute;inset:0;width:100%;height:100%;border:0;visibility:hidden}
+  webview.on{visibility:visible}
+
+  /* 侧面板 */
+  #panel{position:absolute;top:0;right:0;bottom:0;width:340px;max-width:92vw;background:#fff;
+    border-left:1px solid #000;display:none;flex-direction:column;z-index:30}
+  #panel.show{display:flex}
+  #panel .ph{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid #000;flex:0 0 auto}
+  #panel .ph b{font-weight:500;letter-spacing:.14em;font-size:11px;text-transform:uppercase;color:var(--ink2)}
+  #panel .ph button{margin-left:auto;width:24px;height:24px;font-size:12px}
+  #panel .pb{flex:1;overflow:auto;padding:0}
+  .row{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line2);font-size:12.5px;cursor:default}
+  .row:hover{background:#fafafa}
+  .row .g{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .d{color:var(--ink3);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px}
+  .row button{padding:3px 8px;font-size:11px}
+  .sec{padding:14px 12px 6px;font-size:10.5px;letter-spacing:.18em;color:var(--ink3);text-transform:uppercase}
+  .form{padding:10px 12px}
+  .form label{display:block;font-size:11px;color:var(--ink2);margin:10px 0 4px;letter-spacing:.06em}
+  .form input,.form select{width:100%;height:30px;border:1px solid #000;background:#fff;padding:0 8px;outline:none}
+  .form .btn{width:100%;height:32px;margin-top:12px;border:1px solid #000;background:#fff;letter-spacing:.1em;font-size:11px}
+  .form .btn:hover{background:#000;color:#fff}
+  .note{font-size:11px;color:var(--ink3);padding:8px 12px;line-height:1.7}
+  .sw{position:relative;width:34px;height:18px;border:1px solid #000;background:#fff;flex:0 0 auto}
+  .sw i{position:absolute;top:1px;left:1px;width:14px;height:14px;background:#000;transition:left .12s}
+  .sw.on i{left:17px}
+  .sw.on{background:#000}
+  .sw.on i{background:#fff}
+
+  /* 查找条 */
+  #find{display:none;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--line2);background:#fff;flex:0 0 auto}
+  #find.show{display:flex}
+  #find input{flex:1;height:28px;border:1px solid #000;padding:0 8px;outline:none}
+  #find .c{font-size:11px;color:var(--ink3);min-width:60px;text-align:right}
+  #find button{width:26px;height:26px;font-size:12px}
+
+  /* 状态栏 */
+  #status{display:flex;align-items:center;gap:10px;height:22px;padding:0 8px;border-top:1px solid var(--line2);
+    font-size:10.5px;color:var(--ink3);flex:0 0 auto;overflow:hidden;white-space:nowrap}
+  #status .u{flex:1;overflow:hidden;text-overflow:ellipsis}
+
+  /* 新标签页 */
+  #home{position:absolute;inset:0;background:#fff;display:none;flex-direction:column;align-items:center;
+    padding:10vh 24px 40px;overflow:auto;z-index:5}
+  #home.show{display:flex}
+  #home .logo{width:46px;height:46px;border:1px solid #000;display:grid;place-items:center;
+    font:600 14px/1 ui-monospace,monospace;letter-spacing:.04em;margin-bottom:18px}
+  #home h1{font-size:11px;font-weight:400;letter-spacing:.4em;text-indent:.4em;color:var(--ink3);margin:0 0 26px}
+  #home form{width:100%;max-width:560px}
+  #home input{width:100%;height:42px;border:1px solid #000;padding:0 12px;outline:none;font-size:14px}
+  #home .quick{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:20px;max-width:560px}
+  #home .quick a{border:1px solid var(--line2);color:var(--ink2);text-decoration:none;font-size:12px;padding:7px 12px}
+  #home .quick a:hover{border-color:#000;color:#000}
+  #home .bm{width:100%;max-width:560px;margin-top:26px;border-top:1px solid var(--line2);padding-top:12px;
+    display:flex;flex-wrap:wrap;gap:6px 14px}
+  #home .bm a{font-size:12px;color:var(--ink2);text-decoration:none;border-bottom:1px solid var(--line2)}
+  #home .bm a:hover{color:#000;border-bottom-color:#000}
+  #home .ft{margin-top:auto;padding-top:30px;font-size:10.5px;color:var(--ink3);letter-spacing:.1em}
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="tabs"><button id="newtab" title="新建标签 Ctrl+T">＋</button></div>
+  <div id="bar">
+    <button class="ico" id="b-back" title="后退 Alt+←">‹</button>
+    <button class="ico" id="b-fwd" title="前进 Alt+→">›</button>
+    <button class="ico" id="b-reload" title="刷新 Ctrl+R">↻</button>
+    <button class="ico" id="b-home" title="主页">⌂</button>
+    <input id="omni" placeholder="搜索或输入网址" spellcheck="false" autocomplete="off">
+    <button class="ico" id="b-star" title="书签 Ctrl+D">★</button>
+    <button class="ico" id="b-menu" title="菜单">⋯</button>
+  </div>
+  <div id="prog"></div>
+  <div id="aistrip"></div>
+  <div id="host">
+    <div id="home">
+      <div class="logo">SP</div>
+      <h1>SPRX</h1>
+      <form id="home-form">
+        <input id="home-q" placeholder="使用源能搜索…" autocomplete="off" spellcheck="false">
+      </form>
+      <div class="quick">
+        <a href="https://sprx.us.ci/" data-go>源能搜索</a>
+        <a href="https://ai.sprx.us.ci/" data-go>AI 搜索</a>
+        <a href="https://www.sprx.us.ci/" data-go>官网</a>
+        <a href="https://www.sprx.us.ci/docs" data-go>文档</a>
+        <a href="https://blog.sprx.us.ci/" data-go>博客</a>
+      </div>
+      <div class="bm" id="home-bm"></div>
+      <div class="ft">Sprx · 源能浏览器 · 默认搜索引擎：源能搜索 SourcePower</div>
+    </div>
+    <div id="panel">
+      <div class="ph"><b id="panel-title">MENU</b><button id="panel-close">✕</button></div>
+      <div class="pb" id="panel-body"></div>
+    </div>
+  </div>
+  <div id="find">
+    <input id="find-q" placeholder="页内查找" spellcheck="false">
+    <span class="c" id="find-c"></span>
+    <button id="find-prev" title="上一个">↑</button>
+    <button id="find-next" title="下一个">↓</button>
+    <button id="find-close" title="关闭">✕</button>
+  </div>
+  <div id="status"><span class="u" id="status-u"></span><span id="status-r"></span></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var S = window.sprx;
+  var HOME = 'https://sprx.us.ci/';
+  var store = { bookmarks: [], history: [], settings: { engine: 'https://sprx.us.ci/search?q=%s', dark: false, images: true, ua: '' }, downloads: [] };
+  var tabs = [];
+  var cur = -1;
+  var unread = 0;
+
+  var $ = function (s) { return document.querySelector(s); };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+  function save(patch) {
+    if (S && S.setStore) return S.setStore(patch).then(function (s) { if (s) store = Object.assign(store, s); });
+    return Promise.resolve();
+  }
+
+  /* ---------- 标签 ---------- */
+  function newTab(url, priv) {
+    var wv = document.createElement('webview');
+    wv.setAttribute('allowpopups', '');
+    if (priv) wv.setAttribute('partition', 'sprx-private-' + Date.now());
+    if (store.settings.ua) wv.setAttribute('useragent', store.settings.ua);
+    var isHome = !url || url === 'about:home';
+    wv.src = isHome ? 'about:blank' : url;
+    $('#host').appendChild(wv);
+
+    var tab = { id: 't' + Date.now() + Math.random().toString(16).slice(2, 6), url: url || HOME, title: '新标签', wv: wv, priv: !!priv, loading: false };
+    tabs.push(tab);
+    bindTab(tab);
+    selectTab(tabs.length - 1);
+    return tab;
+  }
+
+  function bindTab(tab) {
+    var wv = tab.wv;
+    wv.addEventListener('did-start-loading', function () { tab.loading = true; renderTabs(); });
+    wv.addEventListener('did-stop-loading', function () {
+      tab.loading = false;
+      $('#prog').style.width = '0';
+      renderTabs();
+      if (store.settings.dark) wv.insertCSS('html{filter:invert(1) hue-rotate(180deg);background:#000}img,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}').catch(function () {});
+      if (!store.settings.images) wv.insertCSS('img,video,picture{display:none!important}').catch(function () {});
+    });
+    wv.addEventListener('did-fail-load', function (e) {
+      if (e.errorCode === -3) return;
+      $('#status-u').textContent = '加载失败：' + (e.errorDescription || e.errorCode);
+    });
+    wv.addEventListener('did-navigate', function (e) { tab.url = e.url; updateOmni(); addHistory(e.url, tab.title); });
+    wv.addEventListener('did-navigate-in-page', function (e) { tab.url = e.url; updateOmni(); });
+    wv.addEventListener('page-title-updated', function (e) { tab.title = e.title || tab.url; renderTabs(); });
+    wv.addEventListener('update-target-url', function (e) { $('#status-u').textContent = e.url || ''; });
+    wv.addEventListener('found-in-page', function (e) {
+      var r = e.result || {};
+      $('#find-c').textContent = r.matches ? (r.activeMatchOrdinal + '/' + r.matches) : '0';
+    });
+    wv.addEventListener('new-window', function (e) { if (e.url) newTab(e.url); });
+    wv.addEventListener('dom-ready', function () {
+      if (store.settings.dark) wv.insertCSS('html{filter:invert(1) hue-rotate(180deg);background:#000}img,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}').catch(function () {});
+    });
+    wv.addEventListener('render-process-gone', function () { $('#status-u').textContent = '页面已崩溃（Ctrl+R 恢复）'; });
+  }
+
+  function selectTab(i) {
+    if (i < 0 || i >= tabs.length) return;
+    cur = i;
+    tabs.forEach(function (t, k) { t.wv.classList.toggle('on', k === i); });
+    renderTabs();
+    updateOmni();
+    var isHome = !tabs[i].url || tabs[i].url === HOME || tabs[i].url === 'about:home';
+    $('#home').classList.toggle('show', isHome && tabs[i].url === 'about:home');
+  }
+
+  function closeTab(i) {
+    if (i < 0 || i >= tabs.length) return;
+    var t = tabs[i];
+    try { t.wv.remove(); } catch (e) {}
+    tabs.splice(i, 1);
+    if (!tabs.length) { newTab('about:home'); return; }
+    selectTab(Math.min(i, tabs.length - 1));
+  }
+
+  function renderTabs() {
+    var box = $('#tabs');
+    box.querySelectorAll('.tab').forEach(function (n) { n.remove(); });
+    tabs.forEach(function (t, i) {
+      var el = document.createElement('div');
+      el.className = 'tab' + (i === cur ? ' on' : '') + (t.priv ? ' private' : '');
+      el.innerHTML = '<span class="pv">私</span><span class="t">' + esc(t.title || hostOf(t.url) || '新标签') + '</span><span class="x">✕</span>';
+      el.addEventListener('click', function (e) {
+        if (e.target.classList.contains('x')) { closeTab(i); } else { selectTab(i); }
+      });
+      box.insertBefore(el, $('#newtab'));
+    });
+  }
+
+  function curTab() { return tabs[cur] || null; }
+
+  function updateOmni() {
+    var t = curTab();
+    if (!t) return;
+    if (document.activeElement !== $('#omni')) {
+      $('#omni').value = t.url === 'about:home' ? '' : t.url;
+    }
+  }
+
+  /* ---------- 导航 ---------- */
+  function isUrlish(s) {
+    s = String(s || '').trim();
+    if (/^https?:\/\//i.test(s)) return true;
+    if (/^(about|file):/i.test(s)) return true;
+    if (/\s/.test(s)) return false;
+    return /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(\/.*)?$/.test(s) || /^localhost(:\d+)?(\/.*)?$/i.test(s);
+  }
+  function toTarget(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    if (isUrlish(s)) return 'https://' + s;
+    var eng = (store.settings && store.settings.engine) || 'https://sprx.us.ci/search?q=%s';
+    return eng.replace('%s', encodeURIComponent(s));
+  }
+
+  function go(s) {
+    var t = curTab();
+    if (!t) { newTab(); t = curTab(); }
+    var target = toTarget(s);
+    if (!target) return;
+    $('#home').classList.remove('show');
+    t.url = target;
+    t.wv.loadURL(target).catch(function () {});
+    $('#omni').value = target;
+    $('#omni').blur();
+  }
+
+  /* ---------- 历史 / 书签 ---------- */
+  function addHistory(url, title) {
+    if (!url || /^about:/.test(url)) return;
+    if (tabs[cur] && tabs[cur].priv) return;
+    var h = store.history || [];
+    if (h.length && h[0].url === url) return;
+    h.unshift({ url: url, title: title || url, at: Date.now() });
+    store.history = h.slice(0, 2000);
+    save({ history: store.history });
+  }
+
+  function addBookmark() {
+    var t = curTab();
+    if (!t) return;
+    var b = store.bookmarks || [];
+    if (b.some(function (x) { return x.url === t.url; })) { toast('已在书签中'); return; }
+    b.unshift({ url: t.url, title: t.title || t.url, at: Date.now() });
+    store.bookmarks = b;
+    save({ bookmarks: b });
+    toast('已加入书签');
+    renderHomeBookmarks();
+  }
+
+  function renderHomeBookmarks() {
+    var box = $('#home-bm');
+    var b = (store.bookmarks || []).slice(0, 12);
+    if (!b.length) { box.innerHTML = '<span style="font-size:11px;color:#9a9a9a">书签栏为空 · Ctrl+D 添加当前页</span>'; return; }
+    box.innerHTML = b.map(function (x) {
+      return '<a href="' + esc(x.url) + '">' + esc(x.title) + '</a>';
+    }).join('');
+  }
+
+  /* ---------- 面板 ---------- */
+  function panel(title, html) {
+    $('#panel-title').textContent = title;
+    $('#panel-body').innerHTML = html;
+    $('#panel').classList.add('show');
+  }
+  function closePanel() { $('#panel').classList.remove('show'); }
+
+  function menu() {
+    panel('MENU', [
+      row('新建标签', 'Ctrl+T', 'm-new'),
+      row('无痕标签', 'Ctrl+Shift+N', 'm-priv'),
+      row('书签', 'Ctrl+D', 'm-bookmark'),
+      row('书签管理', '', 'm-bookmarks'),
+      row('历史记录', 'Ctrl+H', 'm-history'),
+      row('下载记录', '', 'm-downloads'),
+      row('页内查找', 'Ctrl+F', 'm-find'),
+      row('翻译此页', '', 'm-translate'),
+      row('AI 概述此页', '', 'm-ai'),
+      row('深色模式', store.settings.dark ? '开' : '关', 'm-dark'),
+      row('图片', store.settings.images ? '显示' : '屏蔽', 'm-images'),
+      row('清除浏览数据', '', 'm-clear'),
+      row('设置', '', 'm-settings'),
+      row('账号与云同步', store.token ? '已登录' : '未登录', 'm-account'),
+      row('关于 Sprx', '', 'm-about')
+    ].join(''));
+    bindMenu();
+  }
+
+  function row(t, hint, key) {
+    return '<div class="row" data-k="' + key + '"><span class="g">' + esc(t) + '</span>' +
+      (hint ? '<span class="d">' + esc(hint) + '</span>' : '') + '<span style="width:14px;text-align:right;color:#bbb">›</span></div>';
+  }
+
+  function bindMenu() {
+    $('#panel-body').querySelectorAll('.row').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var k = el.getAttribute('data-k');
+        closePanel();
+        if (k === 'm-new') newTab('about:home');
+        else if (k === 'm-priv') newTab('about:home', true);
+        else if (k === 'm-bookmark') addBookmark();
+        else if (k === 'm-bookmarks') showBookmarks();
+        else if (k === 'm-history') showHistory();
+        else if (k === 'm-downloads') showDownloads();
+        else if (k === 'm-find') openFind();
+        else if (k === 'm-translate') translatePage();
+        else if (k === 'm-ai') aiSummary();
+        else if (k === 'm-dark') { store.settings.dark = !store.settings.dark; save({ settings: store.settings }); toast(store.settings.dark ? '深色：开（刷新生效）' : '深色：关'); }
+        else if (k === 'm-images') { store.settings.images = !store.settings.images; save({ settings: store.settings }); toast(store.settings.images ? '图片：显示' : '图片：屏蔽（刷新生效）'); }
+        else if (k === 'm-clear') clearData();
+        else if (k === 'm-settings') settingsPanel();
+        else if (k === 'm-account') accountPanel();
+        else if (k === 'm-about') aboutPanel();
+      });
+    });
+  }
+
+  function showBookmarks() {
+    var b = store.bookmarks || [];
+    var html = b.length ? b.map(function (x, i) {
+      return '<div class="row"><span class="g" title="' + esc(x.url) + '">' + esc(x.title) + '</span>' +
+        '<button data-open="' + i + '">打开</button><button data-del="' + i + '">删</button></div>';
+    }).join('') : '<div class="note">还没有书签</div>';
+    panel('BOOKMARKS', html);
+    $('#panel-body').querySelectorAll('[data-open]').forEach(function (btn) {
+      btn.onclick = function () { var x = store.bookmarks[+btn.getAttribute('data-open')]; go(x.url); closePanel(); };
+    });
+    $('#panel-body').querySelectorAll('[data-del]').forEach(function (btn) {
+      btn.onclick = function () {
+        store.bookmarks.splice(+btn.getAttribute('data-del'), 1);
+        save({ bookmarks: store.bookmarks }); showBookmarks(); renderHomeBookmarks();
+      };
+    });
+  }
+
+  function showHistory() {
+    var h = store.history || [];
+    var html = '<div class="row"><span class="g">搜索历史</span><button id="h-clear">清空</button></div>' +
+      (h.length ? h.slice(0, 300).map(function (x, i) {
+        return '<div class="row"><span class="g" title="' + esc(x.url) + '">' + esc(x.title || x.url) + '</span><button data-open="' + i + '">打开</button></div>';
+      }).join('') : '<div class="note">暂无历史</div>');
+    panel('HISTORY', html);
+    var c = $('#h-clear');
+    if (c) c.onclick = function () { store.history = []; save({ history: [] }); showHistory(); };
+    $('#panel-body').querySelectorAll('[data-open]').forEach(function (btn) {
+      btn.onclick = function () { var x = store.history[+btn.getAttribute('data-open')]; go(x.url); closePanel(); };
+    });
+  }
+
+  function showDownloads() {
+    var d = store.downloads || [];
+    var html = d.length ? d.map(function (x) {
+      return '<div class="row"><span class="g">' + esc(x.name) + '</span><span class="d">' + Math.round((x.size || 0) / 1024) + ' KB</span>' +
+        '<button data-p="' + esc(x.path) + '">目录</button></div>';
+    }).join('') : '<div class="note">暂无下载</div>';
+    panel('DOWNLOADS', html);
+    $('#panel-body').querySelectorAll('[data-p]').forEach(function (btn) {
+      btn.onclick = function () { S.openExternal('file:///' + String(btn.getAttribute('data-p')).replace(/\\/g, '/')); };
+    });
+  }
+
+  function settingsPanel() {
+    var s = store.settings || {};
+    panel('SETTINGS', [
+      '<div class="form">',
+      '<label>默认搜索引擎（%s 为关键词占位）</label>',
+      '<input id="set-engine" value="' + esc(s.engine || '') + '">',
+      '<label>自定义 User-Agent（留空为默认，新标签生效）</label>',
+      '<input id="set-ua" value="' + esc(s.ua || '') + '">',
+      '<label>深色模式</label>',
+      '<div class="row" style="border:1px solid #000;padding:8px 10px"><span class="g">强制深色网页</span><div class="sw' + (s.dark ? ' on' : '') + '" id="set-dark"><i></i></div></div>',
+      '<label>图片</label>',
+      '<div class="row" style="border:1px solid #000;padding:8px 10px"><span class="g">加载图片</span><div class="sw' + (s.images ? ' on' : '') + '" id="set-img"><i></i></div></div>',
+      '<button class="btn" id="set-save">保存</button>',
+      '<div class="note">预设：<a href="#" id="e1">源能搜索</a> · <a href="#" id="e2">量子搜索</a></div>',
+      '</div>'
+    ].join(''));
+    $('#e1').onclick = function (e) { e.preventDefault(); $('#set-engine').value = 'https://sprx.us.ci/search?q=%s'; };
+    $('#e2').onclick = function (e) { e.preventDefault(); $('#set-engine').value = 'https://www.baidu.com/s?wd=%s'; };
+    $('#set-dark').onclick = function () { this.classList.toggle('on'); };
+    $('#set-img').onclick = function () { this.classList.toggle('on'); };
+    $('#set-save').onclick = function () {
+      store.settings.engine = $('#set-engine').value.trim() || 'https://sprx.us.ci/search?q=%s';
+      store.settings.ua = $('#set-ua').value.trim();
+      store.settings.dark = $('#set-dark').classList.contains('on');
+      store.settings.images = $('#set-img').classList.contains('on');
+      save({ settings: store.settings });
+      toast('已保存');
+      closePanel();
+    };
+  }
+
+  function accountPanel() {
+    if (store.token) {
+      panel('ACCOUNT', [
+        '<div class="form">',
+        '<div class="note">已登录：' + esc(store.user || '') + '</div>',
+        '<button class="btn" id="a-pull">从云端拉取（覆盖本地）</button>',
+        '<button class="btn" id="a-push">上传本地数据到云端</button>',
+        '<button class="btn" id="a-out">退出登录</button>',
+        '</div>'
+      ].join(''));
+      $('#a-pull').onclick = pullCloud;
+      $('#a-push').onclick = pushCloud;
+      $('#a-out').onclick = function () {
+        store.token = ''; store.user = '';
+        save({ token: '', user: '' }).then(function () { closePanel(); toast('已退出'); });
+      };
+      return;
+    }
+    panel('ACCOUNT', [
+      '<div class="form">',
+      '<label>用户名（3-20 位字母、数字、下划线或中文）</label>',
+      '<input id="a-u" autocomplete="username">',
+      '<label>密码（至少 6 位）</label>',
+      '<input id="a-p" type="password" autocomplete="current-password">',
+      '<label>确认密码（仅注册时）</label>',
+      '<input id="a-p2" type="password">',
+      '<button class="btn" id="a-login">登录</button>',
+      '<button class="btn" id="a-reg">注册</button>',
+      '<div class="note">账号用于云端同步书签 / 历史 / 设置 / 搜索引擎配置。不登录也可正常浏览。</div>',
+      '</div>'
+    ].join(''));
+    $('#a-login').onclick = function () { auth('login'); };
+    $('#a-reg').onclick = function () { auth('register'); };
+  }
+
+  function auth(kind) {
+    var u = $('#a-u').value.trim(), p = $('#a-p').value, p2 = $('#a-p2').value;
+    if (!u || !p) { toast('请填写用户名和密码'); return; }
+    if (kind === 'register' && p !== p2) { toast('两次密码不一致'); return; }
+    var path = kind === 'register' ? '/api/auth/register' : '/api/auth/login';
+    S.fetch('https://sprx.us.ci' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { username: u, password: p, confirm: p2 }
+    }).then(function (r) {
+      var j = r.json || {};
+      if (j.ok && j.token) {
+        store.token = j.token; store.user = (j.user && j.user.username) || u;
+        save({ token: store.token, user: store.user }).then(function () {
+          toast(kind === 'register' ? '注册成功，已登录' : '登录成功');
+          accountPanel();
+        });
+      } else {
+        toast((j.error || '失败') + '');
+      }
+    });
+  }
+
+  function pushCloud() {
+    if (!store.token) return;
+    S.fetch('https://sprx.us.ci/api/sync', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.token },
+      body: { bookmarks: store.bookmarks, history: (store.history || []).slice(0, 500), settings: store.settings }
+    }).then(function (r) { toast(r.json && r.json.ok ? ('已上传（' + (r.json.storage || 'kv') + '）') : '上传失败'); });
+  }
+
+  function pullCloud() {
+    if (!store.token) return;
+    S.fetch('https://sprx.us.ci/api/sync', { headers: { Authorization: 'Bearer ' + store.token } }).then(function (r) {
+      var d = (r.json && r.json.data) || null;
+      if (!d) { toast('云端暂无数据'); return; }
+      if (Array.isArray(d.bookmarks)) store.bookmarks = d.bookmarks;
+      if (Array.isArray(d.history)) store.history = d.history;
+      if (d.settings) store.settings = Object.assign(store.settings, d.settings);
+      save({ bookmarks: store.bookmarks, history: store.history, settings: store.settings }).then(function () {
+        renderHomeBookmarks(); toast('已从云端拉取');
+      });
+    });
+  }
+
+  function aboutPanel() {
+    S.info().then(function (i) {
+      panel('ABOUT', [
+        '<div class="form">',
+        '<div class="row" style="border:0"><span class="g">Sprx · 源能浏览器</span></div>',
+        '<div class="note">',
+        '版本 ' + esc(i.version) + '<br>',
+        'Electron ' + esc(i.electron) + ' · Chromium ' + esc(i.chrome) + '<br>',
+        '默认搜索引擎：源能搜索 sprx.us.ci<br>',
+        '无广告、无推荐、无遥测。<br><br>',
+        'SourcePower · 非商业非营利',
+        '</div>',
+        '<button class="btn" id="ab-site">打开官网</button>',
+        '</div>'
+      ].join(''));
+      $('#ab-site').onclick = function () { go('https://www.sprx.us.ci/'); closePanel(); };
+    });
+  }
+
+  function clearData() {
+    var t = curTab();
+    if (t) t.wv.clearHistory && t.wv.clearHistory();
+    store.history = [];
+    save({ history: [] });
+    toast('已清除历史（Cookie 在设置中可清）');
+  }
+
+  /* ---------- 查找 ---------- */
+  function openFind() {
+    $('#find').classList.add('show');
+    $('#find-q').focus();
+  }
+  function closeFind() {
+    $('#find').classList.remove('show');
+    var t = curTab();
+    if (t) t.wv.stopFindInPage('clearSelection');
+  }
+
+  /* ---------- 翻译 / AI ---------- */
+  function translatePage() {
+    var t = curTab();
+    if (!t) return;
+    toast('正在翻译…');
+    S.fetch('https://sprx.us.ci/api/translate?u=' + encodeURIComponent(t.url) + '&to=zh').then(function (r) {
+      var j = r.json;
+      var txt = (j && (j.text || j.translated || j.result)) || (r.text || '').slice(0, 500);
+      if (!txt) { toast('翻译服务无返回'); return; }
+      showAi('翻译 · ' + hostOf(t.url), esc(String(txt)).replace(/\n/g, '<br>'));
+    });
+  }
+
+  function aiSummary() {
+    var t = curTab();
+    if (!t) return;
+    var q = t.title || hostOf(t.url);
+    toast('正在生成 AI 概述…');
+    S.fetch('https://sprx.us.ci/api/ai?q=' + encodeURIComponent(q) + '&hl=zh').then(function (r) {
+      var j = r.json;
+      var a = (j && (j.answer || j.text)) || '';
+      if (!a) { toast('AI 暂无回答'); return; }
+      showAi('AI 概述 · ' + esc(q), esc(a).replace(/\n/g, '<br>'));
+    });
+  }
+
+  function showAi(title, bodyHtml) {
+    var box = $('#aistrip');
+    box.innerHTML = '<div class="hd"><b>' + title + '</b><button id="ai-x">✕</button></div><div>' + bodyHtml + '</div>';
+    box.classList.add('show');
+    $('#ai-x').onclick = function () { box.classList.remove('show'); };
+  }
+
+  function toast(msg) {
+    $('#status-u').textContent = msg;
+    clearTimeout(unread);
+    unread = setTimeout(function () { $('#status-u').textContent = ''; }, 2600);
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $('#newtab').onclick = function () { newTab('about:home'); };
+  $('#b-back').onclick = function () { var t = curTab(); if (t && t.wv.canGoBack()) t.wv.goBack(); };
+  $('#b-fwd').onclick = function () { var t = curTab(); if (t && t.wv.canGoForward()) t.wv.goForward(); };
+  $('#b-reload').onclick = function () { var t = curTab(); if (t) t.wv.reload(); };
+  $('#b-home').onclick = function () { go(HOME); };
+  $('#b-star').onclick = addBookmark;
+  $('#b-menu').onclick = menu;
+  $('#panel-close').onclick = closePanel;
+
+  $('#omni').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { go(this.value); }
+    if (e.key === 'Escape') { this.blur(); updateOmni(); }
+  });
+  $('#omni').addEventListener('focus', function () { this.select(); });
+
+  $('#home-form').addEventListener('submit', function (e) { e.preventDefault(); go($('#home-q').value); });
+  $('#home').addEventListener('click', function (e) {
+    var a = e.target.closest('a[data-go]');
+    if (a) { e.preventDefault(); go(a.getAttribute('href')); }
+    var b = e.target.closest('.bm a');
+    if (b) { e.preventDefault(); go(b.getAttribute('href')); }
+  });
+
+  $('#find-q').addEventListener('input', function () {
+    var t = curTab();
+    if (!t) return;
+    var q = this.value;
+    if (!q) { t.wv.stopFindInPage('clearSelection'); $('#find-c').textContent = ''; return; }
+    t.wv.findInPage(q);
+  });
+  $('#find-next').onclick = function () { var t = curTab(); var q = $('#find-q').value; if (t && q) t.wv.findInPage(q, { forward: true, findNext: true }); };
+  $('#find-prev').onclick = function () { var t = curTab(); var q = $('#find-q').value; if (t && q) t.wv.findInPage(q, { forward: false, findNext: true }); };
+  $('#find-close').onclick = closeFind;
+
+  document.addEventListener('keydown', function (e) {
+    var ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.key.toLowerCase() === 't') { e.preventDefault(); newTab('about:home'); }
+    else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newTab('about:home', true); }
+    else if (ctrl && e.key.toLowerCase() === 'w') { e.preventDefault(); closeTab(cur); }
+    else if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); $('#omni').focus(); }
+    else if (ctrl && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); }
+    else if (ctrl && e.key.toLowerCase() === 'r') { e.preventDefault(); var t = curTab(); if (t) t.wv.reload(); }
+    else if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); addBookmark(); }
+    else if (ctrl && e.key.toLowerCase() === 'h') { e.preventDefault(); showHistory(); }
+    else if (e.key === 'F5') { e.preventDefault(); var t2 = curTab(); if (t2) t2.wv.reload(); }
+    else if (e.key === 'F12') { var t3 = curTab(); if (t3) t3.wv.openDevTools(); }
+    else if (e.altKey && e.key === 'ArrowLeft') { var t4 = curTab(); if (t4 && t4.wv.canGoBack()) t4.wv.goBack(); }
+    else if (e.altKey && e.key === 'ArrowRight') { var t5 = curTab(); if (t5 && t5.wv.canGoForward()) t5.wv.goForward(); }
+    else if (e.key === 'Escape') { closeFind(); closePanel(); }
+  });
+
+  if (S) S.on('open-url', function (u) { newTab(u); });
+  if (S) S.on('download-done', function (n) { toast('下载完成：' + n); });
+
+  /* ---------- 启动 ---------- */
+  S.getStore().then(function (st) {
+    store = Object.assign(store, st || {});
+    store.settings = Object.assign({ engine: 'https://sprx.us.ci/search?q=%s', dark: false, images: true, ua: '' }, store.settings || {});
+    store.bookmarks = store.bookmarks || [];
+    store.history = store.history || [];
+    renderHomeBookmarks();
+    $('#home').classList.add('show');
+    newTab('about:home');
+    if (store.token) {
+      S.fetch('https://sprx.us.ci/api/auth/me', { headers: { Authorization: 'Bearer ' + store.token } }).then(function (r) {
+        if (!r.json || !r.json.ok) { store.token = ''; store.user = ''; save({ token: '', user: '' }); }
+      });
+    }
+  });
+})();
+</script>
+</body>
+</html>

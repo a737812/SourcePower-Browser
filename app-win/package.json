@@ -1,0 +1,47 @@
+{
+  "name": "sprx",
+  "productName": "Sprx",
+  "version": "1.0.0",
+  "description": "Sprx — 源能浏览器",
+  "main": "main.js",
+  "author": "SourcePower",
+  "license": "Apache-2.0",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.sourcepower.sprx",
+    "productName": "Sprx",
+    "copyright": "SourcePower",
+    "files": [
+      "main.js",
+      "preload.js",
+      "ui/**",
+      "assets/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "win": {
+      "icon": "assets/sprx.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Sprx"
+    }
+  }
+}

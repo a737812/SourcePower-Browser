@@ -1,0 +1,58 @@
+name: Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'app-win/**'
+      - '.github/workflows/windows.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: latest-x64
+            electron: latest
+            arch: x64
+          - flavor: latest-arm64
+            electron: latest
+            arch: arm64
+          - flavor: legacy-x64
+            electron: 22.3.27
+            arch: x64
+          - flavor: legacy-ia32
+            electron: 22.3.27
+            arch: ia32
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install deps
+        working-directory: app-win
+        run: |
+          npm install --no-audit --no-fund
+          if ("${{ matrix.electron }}" -eq "latest") {
+            npm install --no-save --no-audit --no-fund electron@latest electron-builder@26.0.12
+          } else {
+            npm install --no-save --no-audit --no-fund electron@${{ matrix.electron }} electron-builder@24.13.3
+          }
+
+      - name: Build (${{ matrix.flavor }})
+        working-directory: app-win
+        shell: pwsh
+        run: npx electron-builder --win nsis --${{ matrix.arch }} -p never
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sprx-${{ matrix.flavor }}
+          path: app-win/dist/*.exe
+          if-no-files-found: error
