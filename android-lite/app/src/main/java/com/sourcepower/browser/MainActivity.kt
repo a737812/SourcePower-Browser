@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -34,6 +35,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
+import org.json.JSONTokener
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -60,6 +62,7 @@ class MainActivity : Activity() {
     private val tabs = ArrayList<Tab>()
     private var cur = 0
     private var incognito = false
+    private var pendingPermRequest: PermissionRequest? = null
     private val io = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("sprx", Context.MODE_PRIVATE) }
 
@@ -98,6 +101,42 @@ class MainActivity : Activity() {
         val data = intent?.data ?: return
         val u = data.toString()
         if (u.startsWith("http://") || u.startsWith("https://")) loadUrl(u)
+    }
+
+    // 私有协议 / 外部协议：intent:// market:// tel: mailto: weixin:// 等交给系统处理
+    private fun handleSpecialScheme(u: String): Boolean {
+        val low = u.lowercase()
+        if (low.startsWith("http://") || low.startsWith("https://") || low.startsWith("file://") ||
+            low.startsWith("about:") || low.startsWith("data:") || low.startsWith("javascript:")) return false
+        try {
+            if (low.startsWith("intent:")) {
+                val it = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
+                it.addCategory(Intent.CATEGORY_BROWSABLE)
+                it.component = null
+                val pkg = it.`package`
+                if (pkg != null) {
+                    try {
+                        packageManager.getPackageInfo(pkg, 0)
+                        startActivity(it)
+                        return true
+                    } catch (e: Exception) {
+                        val fb = it.getStringExtra("browser_fallback_url")
+                        if (!fb.isNullOrEmpty()) { loadUrl(fb); return true }
+                    }
+                }
+                val fb = it.getStringExtra("browser_fallback_url")
+                if (!fb.isNullOrEmpty()) { loadUrl(fb); return true }
+                Toast.makeText(this, "未安装可打开此链接的应用", Toast.LENGTH_SHORT).show()
+                return true
+            }
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(u))
+            i.addCategory(Intent.CATEGORY_BROWSABLE)
+            startActivity(i)
+            return true
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法打开该链接：" + u.take(48), Toast.LENGTH_SHORT).show()
+            return true
+        }
     }
 
     // ---------------- 线条风格工具 ----------------
@@ -185,6 +224,11 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !prefs.getBoolean("block3p", true))
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url?.toString() ?: return false
+                return handleSpecialScheme(u)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (url == null) return
@@ -212,6 +256,41 @@ class MainActivity : Activity() {
                 super.onProgressChanged(view, newProgress)
                 if (newProgress >= 100) progressBar.visibility = View.GONE
                 else { progressBar.visibility = View.VISIBLE; progressBar.progress = newProgress }
+            }
+
+            // 摄像头 / 麦克风等设备权限：必须先询问用户
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val names = request.resources.joinToString(" ") { r ->
+                    when {
+                        r.contains("VIDEO_CAPTURE") -> "摄像头"
+                        r.contains("AUDIO_CAPTURE") -> "麦克风"
+                        r.contains("PROTECTED_MEDIA") -> "受保护媒体"
+                        else -> r
+                    }
+                }
+                runOnUiThread {
+                    try {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("站点权限请求")
+                            .setMessage("此站点请求使用：" + names + "\n是否允许？")
+                            .setPositiveButton("允许") { _, _ -> request.grant(request.resources) }
+                            .setNegativeButton("拒绝") { _, _ -> request.deny() }
+                            .setOnCancelListener { request.deny() }
+                            .show()
+                    } catch (e: Exception) { request.deny() }
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: android.webkit.GeolocationPermissions.Callback?) {
+                if (origin == null || callback == null) return
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("位置权限请求")
+                    .setMessage(origin + " 请求获取你的位置，是否允许？")
+                    .setPositiveButton("允许") { _, _ -> callback.invoke(origin, true, false) }
+                    .setNegativeButton("拒绝") { _, _ -> callback.invoke(origin, false, false) }
+                    .setOnCancelListener { callback.invoke(origin, false, false) }
+                    .show()
             }
         }
 
@@ -443,20 +522,60 @@ class MainActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
+    // 页内翻译：收集页面文本节点 → 调 /api/translate → 直接改写页面文本
     private fun translatePage() {
-        webView.evaluateJavascript("(document.body?document.body.innerText:'').slice(0,1200)") { v ->
-            var text = v ?: ""
-            text = text.trim().trim('"').replace("\\n", "\n").replace("\\\"", "\"")
-            if (text.length < 2) { Toast.makeText(this, "没有可翻译的文本", Toast.LENGTH_SHORT).show(); return@evaluateJavascript }
-            val body = text.take(1000)
-            http("GET", "/api/translate?q=" + URLEncoder.encode(body, "UTF-8") + "&to=zh", null, null) { code, resp ->
-                try {
-                    val j = JSONObject(resp)
-                    if (j.optBoolean("ok")) {
-                        AlertDialog.Builder(this).setTitle("翻译（→ 中文）").setMessage(j.optString("text")).setPositiveButton("确定", null).show()
-                    } else Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
+        val collect = "(function(){try{" +
+            "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
+            "var a=[],n,skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,CODE:1,PRE:1,OPTION:1};" +
+            "while((n=w.nextNode())){var p=n.parentNode;if(!p||p.nodeType!==1)continue;if(skip[p.tagName])continue;" +
+            "var s=n.nodeValue;if(!s||!s.trim())continue;a.push(n);if(a.length>=80)break;}" +
+            "window.__sprxNodes=a;" +
+            "return JSON.stringify(a.map(function(x){return x.nodeValue.replace(/\\s+/g,' ').trim();}));" +
+            "}catch(e){return '[]';}})()"
+        webView.evaluateJavascript(collect) { v ->
+            val raw = try { JSONTokener(v ?: "[]").nextValue() as String } catch (e: Exception) { "[]" }
+            val src = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
+            if (src.length() == 0) { Toast.makeText(this, "没有可翻译的文本", Toast.LENGTH_SHORT).show(); return@evaluateJavascript }
+            val out = arrayOfNulls<String>(src.length())
+            translateBatches(src, 0, out)
+        }
+    }
+
+    private fun translateBatches(src: JSONArray, start: Int, out: Array<String?>) {
+        if (start >= src.length()) {
+            val arr = JSONArray()
+            for (s in out) arr.put(s ?: "")
+            val js = "(function(){var a=window.__sprxNodes||[],t=" + arr.toString() +
+                ";var c=0;for(var i=0;i<a.length&&i<t.length;i++){if(t[i]){a[i].nodeValue=t[i];c++;}}return c;})()"
+            webView.evaluateJavascript(js) { _ ->
+                Toast.makeText(this, "已翻译本页", Toast.LENGTH_SHORT).show()
             }
+            return
+        }
+        val idxs = ArrayList<Int>()
+        val parts = ArrayList<String>()
+        var total = 0
+        var i = start
+        while (i < src.length()) {
+            val t = src.optString(i, "")
+            if (total + t.length > 900 && idxs.isNotEmpty()) break
+            idxs.add(i); parts.add(t); total += t.length + 1
+            i++
+        }
+        val q = parts.joinToString("\n")
+        http("GET", "/api/translate?q=" + URLEncoder.encode(q, "UTF-8") + "&to=zh", null, null) { code, resp ->
+            try {
+                val j = JSONObject(resp)
+                if (j.optBoolean("ok")) {
+                    val lines = j.optString("text").split("\n")
+                    if (lines.size == idxs.size) {
+                        for (k in idxs.indices) out[idxs[k]] = lines[k]
+                    } else {
+                        out[idxs[0]] = j.optString("text")
+                    }
+                } else Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
+            translateBatches(src, i, out)
         }
     }
 
@@ -667,6 +786,25 @@ class MainActivity : Activity() {
                         ed.apply()
                         Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
                     }
+                } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
+            } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun alert(t: String, m: String) {
+        AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("确定", null).show()
+    }
+
+    override fun onBackPressed() {
+        if (this::webView.isInitialized && webView.canGoBack()) webView.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        try { io.shutdown() } catch (e: Exception) {}
+        super.onDestroy()
+    }
+}
+        }
                 } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
             } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
         }

@@ -56,3 +56,13 @@ jobs:
           name: Sprx-${{ matrix.flavor }}
           path: app-win/dist/*.exe
           if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-win-${{ matrix.flavor }}
+          name: Sprx v1.0.0 · Windows ${{ matrix.flavor }}
+          body: Sprx Windows（${{ matrix.flavor }}）安装包。官网 https://www.sprx.us.ci/download
+          files: app-win/dist/*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

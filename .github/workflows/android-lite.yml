@@ -40,3 +40,13 @@ jobs:
           name: SourcePower-Lite-debug-${{ github.run_number }}
           path: android-lite/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-android-lite
+          name: Sprx v1.0.0 · Android 极简版
+          body: Sprx 安卓极简版（系统 WebView 内核）APK。官网 https://www.sprx.us.ci/download
+          files: android-lite/app/build/outputs/apk/debug/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

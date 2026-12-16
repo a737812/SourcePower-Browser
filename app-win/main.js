@@ -50,6 +50,46 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+// 权限询问 + 私有协议处理（对所有 webContents 生效，含 webview 标签）
+const PERM_NAMES = {
+  media: '摄像头 / 麦克风', geolocation: '地理位置', notifications: '通知',
+  'clipboard-read': '读取剪贴板', 'clipboard-sanitized-write': '写入剪贴板',
+  midi: 'MIDI 设备', midiSysex: 'MIDI 设备', openExternal: '打开外部应用',
+  pointerLock: '鼠标锁定', fullscreen: '全屏', 'display-capture': '屏幕共享',
+  'mediaKeySystem': '受保护媒体（DRM）'
+};
+
+app.on('web-contents-created', (ev, contents) => {
+  const ses = contents.session;
+  try {
+    ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const label = PERM_NAMES[permission] || permission;
+      const origin = (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()) || '';
+      dialog.showMessageBox(win || BrowserWindow.getFocusedWindow(), {
+        type: 'question',
+        title: 'Sprx · 权限请求',
+        message: '站点请求权限：' + label,
+        detail: origin + '\n\n是否允许？',
+        buttons: ['允许', '拒绝'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true
+      }).then((r) => callback(r.response === 0)).catch(() => callback(false));
+    });
+    ses.setPermissionCheckHandler((wc, permission) => {
+      return Object.prototype.hasOwnProperty.call(PERM_NAMES, permission);
+    });
+  } catch (e) {}
+
+  // 非 http/https 协议（mailto: tel: weixin:// thunder:// 等）交给系统处理
+  contents.on('will-navigate', (e, url) => {
+    if (!/^(https?|file|about|data|blob|devtools):/i.test(url)) {
+      e.preventDefault();
+      try { shell.openExternal(url); } catch (err) {}
+    }
+  });
+});
+
 app.whenReady().then(() => {
   const ses = session.defaultSession;
   ses.setUserAgent(ses.getUserAgent().replace(/ Electron\/[\d.]+/, ''));

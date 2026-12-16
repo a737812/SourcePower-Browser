@@ -580,15 +580,54 @@
   }
 
   /* ---------- 翻译 / AI ---------- */
+  function trCollect() {
+    try {
+      var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+      var a = [], n, skip = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, CODE: 1, PRE: 1, OPTION: 1 };
+      while ((n = w.nextNode())) {
+        var p = n.parentNode; if (!p || p.nodeType !== 1) continue;
+        if (skip[p.tagName]) continue;
+        var s = n.nodeValue; if (!s || !s.trim()) continue;
+        a.push(n); if (a.length >= 80) break;
+      }
+      window.__sprxNodes = a;
+      return JSON.stringify(a.map(function (x) { return x.nodeValue.replace(/\s+/g, ' ').trim(); }));
+    } catch (e) { return '[]'; }
+  }
+
+  // 页内翻译：收集文本节点 → /api/translate → 直接改写页面文本
   function translatePage() {
     var t = curTab();
-    if (!t) return;
-    toast('正在翻译…');
-    S.fetch('https://sprx.us.ci/api/translate?u=' + encodeURIComponent(t.url) + '&to=zh').then(function (r) {
-      var j = r.json;
-      var txt = (j && (j.text || j.translated || j.result)) || (r.text || '').slice(0, 500);
-      if (!txt) { toast('翻译服务无返回'); return; }
-      showAi('翻译 · ' + hostOf(t.url), esc(String(txt)).replace(/\n/g, '<br>'));
+    if (!t || !t.wv) return;
+    toast('正在翻译本页…');
+    t.wv.executeJavaScript('(' + trCollect.toString() + ')()').then(function (raw) {
+      var src = [];
+      try { src = JSON.parse(raw); } catch (e) {}
+      if (!src.length) { toast('没有可翻译的文本'); return; }
+      var out = new Array(src.length).fill('');
+      var idx = 0;
+      function next() {
+        if (idx >= src.length) {
+          var js = '(function(){var a=window.__sprxNodes||[],t=' + JSON.stringify(out) +
+            ';var c=0;for(var i=0;i<a.length&&i<t.length;i++){if(t[i]){a[i].nodeValue=t[i];c++;}}return c;})()';
+          t.wv.executeJavaScript(js).then(function () { toast('已翻译本页'); });
+          return;
+        }
+        var parts = [], ids = [], len = 0;
+        while (idx < src.length && (len === 0 || len + src[idx].length <= 900)) {
+          parts.push(src[idx]); ids.push(idx); len += src[idx].length + 1; idx++;
+        }
+        S.fetch('https://sprx.us.ci/api/translate?q=' + encodeURIComponent(parts.join('\n')) + '&to=zh').then(function (r) {
+          var j = r.json || {};
+          if (j.ok && j.text) {
+            var lines = String(j.text).split('\n');
+            if (lines.length === ids.length) ids.forEach(function (id, k) { out[id] = lines[k]; });
+            else out[ids[0]] = String(j.text);
+          }
+          next();
+        }, function () { next(); });
+      }
+      next();
     });
   }
 

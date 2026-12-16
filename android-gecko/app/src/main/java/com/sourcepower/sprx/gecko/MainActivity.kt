@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -157,7 +158,65 @@ class MainActivity : AppCompatActivity() {
         val s = GeckoSession(sb.build())
         s.open(runtime)
 
+        // 站点权限：必须弹窗询问用户（地理位置 / 通知 / DRM 等）
+        s.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int>? {
+                val name = when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "地理位置"
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> "桌面通知"
+                    else -> "站点权限"
+                }
+                val res = GeckoResult<Int>()
+                runOnUiThread {
+                    try {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("站点权限请求")
+                            .setMessage("此站点请求：" + name + "\n是否允许？")
+                            .setPositiveButton("允许") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) }
+                            .setNegativeButton("拒绝") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+                            .setOnCancelListener { res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
+                            .show()
+                    } catch (e: Exception) {
+                        res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                    }
+                }
+                return res
+            }
+        }
+
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(session: GeckoSession, url: String?) {
+                if (session === sessions.getOrNull(cur)) {
+                    urlBar.setText(url ?: "")
+                    urlBar.setSelection(urlBar.text.length)
+                }
+            }
+        }
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onProgress(session: GeckoSession, progress: Int) {
+                if (session === sessions.getOrNull(cur)) {
+                    val w = contentWrap.width
+                    val lp = progressLine.layoutParams
+                    lp.width = if (progress >= 100) 0 else (w * progress / 100)
+                    progressLine.layoutParams = lp
+          ddCategory(Intent.CATEGORY_BROWSABLE)
+                    startActivity(it)
+                } catch (e: Exception) {
+                    try {
+                        val it2 = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
+                        val fb = it2.getStringExtra("browser_fallback_url")
+                        if (!fb.isNullOrEmpty()) session.loadUri(fb)
+                        else Toast.makeText(this@MainActivity, "无法打开该链接", Toast.LENGTH_SHORT).show()
+                    } catch (e2: Exception) {
+                        Toast.makeText(this@MainActivity, "无法打开该链接", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.DENY)
+            }
+
             override fun onLocationChange(session: GeckoSession, url: String?) {
                 if (session === sessions.getOrNull(cur)) {
                     urlBar.setText(url ?: "")
@@ -338,7 +397,7 @@ class MainActivity : AppCompatActivity() {
             addBookmark(); closePanel()
         })
         list.addView(divider())
-        list.addView(rowText("★ 书签") { showBookmarks(); })
+        list.addView(rowText("★ 书签") { showBookmarksid; })
         list.addView(divider())
         list.addView(rowText("◷ 历史记录") { showHistory() })
         list.addView(divider())

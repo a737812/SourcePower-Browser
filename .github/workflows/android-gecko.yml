@@ -28,7 +28,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.11.1'
 
       - name: Build debug APK
         working-directory: android-gecko
@@ -40,3 +40,13 @@ jobs:
           name: Sprx-Gecko-debug-${{ github.run_number }}
           path: android-gecko/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-android-gecko
+          name: Sprx v1.0.0 · Android 追风版
+          body: Sprx 安卓追风版（GeckoView 内核）APK。官网 https://www.sprx.us.ci/download
+          files: android-gecko/app/build/outputs/apk/debug/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
