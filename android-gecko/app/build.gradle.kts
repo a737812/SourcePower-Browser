@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.sourcepower.sprx.gecko"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.sourcepower.sprx.gecko"

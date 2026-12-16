@@ -590,7 +590,7 @@ class MainActivity : Activity() {
                     }
                 } else Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
-            translateBatches(src, i, out)
+            translateBatches(src, i, outputs)
         }
     }
 
