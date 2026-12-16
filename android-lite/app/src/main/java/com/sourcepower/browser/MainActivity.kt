@@ -141,7 +141,7 @@ class MainActivity : Activity() {
 
         urlBar = EditText(this)
         urlBar.hint = "搜索或输入网址"
-        urlBar.hintTextColor = Color.parseColor("#999999")
+        urlBar.setHintTextColor(Color.parseColor("#999999"))
         urlBar.setTextColor(Color.BLACK)
         urlBar.textSize = 14f
         urlBar.setSingleLine(true)
