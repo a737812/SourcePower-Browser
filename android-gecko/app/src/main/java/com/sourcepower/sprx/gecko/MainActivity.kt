@@ -158,35 +158,6 @@ class MainActivity : AppCompatActivity() {
         val s = GeckoSession(sb.build())
         s.open(runtime)
 
-        // 站点权限：必须弹窗询问用户（地理位置 / 通知 / DRM 等）
-        s.permissionDelegate = object : GeckoSession.PermissionDelegate {
-            override fun onContentPermissionRequest(
-                session: GeckoSession,
-                perm: GeckoSession.PermissionDelegate.ContentPermission
-            ): GeckoResult<Int>? {
-                val name = when (perm.permission) {
-                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> "地理位置"
-                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> "桌面通知"
-                    else -> "站点权限"
-                }
-                val res = GeckoResult<Int>()
-                runOnUiThread {
-                    try {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("站点权限请求")
-                            .setMessage("此站点请求：" + name + "\n是否允许？")
-                            .setPositiveButton("允许") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) }
-                            .setNegativeButton("拒绝") { _, _ -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
-                            .setOnCancelListener { res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) }
-                            .show()
-                    } catch (e: Exception) {
-                        res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
-                    }
-                }
-                return res
-            }
-        }
-
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?) {
                 if (session === sessions.getOrNull(cur)) {
