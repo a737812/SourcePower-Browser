@@ -778,7 +778,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(o.optString("name")).setItems(items.toTypedArray()) { _, w -> acts[w]() }.show()
     }
 
-    private fun dlPaused = HashSet<Long>()
+    private val dlPaused = HashSet<Long>()
     private val dlActive = HashMap<Long, Boolean>()
     private val dlConn = HashMap<Long, HttpURLConnection>()
 
