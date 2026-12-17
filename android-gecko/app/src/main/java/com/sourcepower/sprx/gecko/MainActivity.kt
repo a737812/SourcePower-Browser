@@ -206,6 +206,36 @@ class MainActivity : AppCompatActivity() {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 confirmDownload(response.uri)
             }
+
+            override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement) {
+                val img = element.srcUri
+                val link = element.linkUri
+                if (!img.isNullOrEmpty()) {
+                    val (box, body) = panel("图片")
+                    val tv = TextView(this@MainActivity)
+                    tv.text = img
+                    tv.setTextColor(Color.BLACK)
+                    tv.textSize = 12f
+                    tv.setPadding(dp(2), dp(6), dp(2), dp(6))
+                    body.addView(tv)
+                    body.addView(rowText("查看图片并下载") { closePanel(); confirmDownload2(img, whoName(img)) })
+                    body.addView(divider())
+                    body.addView(rowText("新标签页打开图片") { closePanel(); newSession(img) })
+                    openPanel(box)
+                } else if (!link.isNullOrEmpty()) {
+                    val (box, body) = panel("链接")
+                    val tv = TextView(this@MainActivity)
+                    tv.text = link
+                    tv.setTextColor(Color.BLACK)
+                    tv.textSize = 12f
+                    tv.setPadding(dp(2), dp(6), dp(2), dp(6))
+                    body.addView(tv)
+                    body.addView(rowText("下载此链接") { closePanel(); confirmDownload2(link, whoName(link)) })
+                    body.addView(divider())
+                    body.addView(rowText("新标签页打开") { closePanel(); newSession(link) })
+                    openPanel(box)
+                }
+            }
         }
 
         sessions.add(s)
