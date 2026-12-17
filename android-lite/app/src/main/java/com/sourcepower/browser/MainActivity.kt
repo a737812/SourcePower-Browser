@@ -325,7 +325,7 @@ class MainActivity : Activity() {
 
         webView.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
             val nm = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
-            startDownload(url, nm)
+            confirmDownload(url, nm)
         }
 
         // 手势：左右滑动前进 / 后退
@@ -743,6 +743,7 @@ class MainActivity : Activity() {
             tv.textSize = 13f
             tv.setPadding(dp(6), dp(10), dp(6), dp(10))
             tv.setOnClickListener { dlMenu(o) }
+            tv.setOnLongClickListener { dlLongPress(o); true }
             body.addView(tv)
             val dv = View(this)
             dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
@@ -782,6 +783,7 @@ class MainActivity : Activity() {
             items.add("用其他应用打开"); acts.add { openDownload(o) }
         }
         if (st != "done") { items.add("取消下载"); acts.add { cancelDownload(id) } }
+        items.add("重新下载"); acts.add { restartDownload(id) }
         items.add("删除记录"); acts.add { removeDownload(id) }
         AlertDialog.Builder(this).setTitle(o.optString("name")).setItems(items.toTypedArray()) { _, w -> acts[w]() }.show()
     }
@@ -1095,7 +1097,39 @@ class MainActivity : Activity() {
 
     private fun downloadImage(u: String) {
         val ext = u.substringBefore('?').substringAfterLast('.', "img").take(5).replace(Regex("[^a-zA-Z0-9]"), "")
-        startDownload(u, "sprx_" + System.currentTimeMillis() + "." + (if (ext.isBlank()) "img" else ext))
+        val nm = "sprx_" + System.currentTimeMillis() + "." + (if (ext.isBlank()) "img" else ext)
+        confirmDownload(u, nm)
+    }
+
+    private fun confirmDownload(url: String, name: String) {
+        val text = "链接：" + url + "\n\n文件名：" + name + "\n\n确认后才会开始下载。"
+        sheetConfirm("下载确认", text, "开始下载") { startDownload(url, name) }
+    }
+
+    private fun restartDownload(id: Long) {
+        dlPaused.remove(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        val o = if (idx >= 0) arr.optJSONObject(idx) else null
+        if (o != null) {
+            try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            updateJob(id, 0L, 0L, "run")
+            runDownload(id)
+        }
+    }
+
+    private fun dlLongPress(o: JSONObject) {
+        val id = o.optLong("id")
+        val items = arrayOf("重新下载", "删除记录", "删除记录并删除本地文件")
+        AlertDialog.Builder(this).setTitle(o.optString("name")).setItems(items) { _, w ->
+            when (w) {
+                0 -> restartDownload(id)
+                1 -> removeDownload(id)
+                2 -> { try { File(o.optString("path")).delete() } catch (e: Exception) {}; removeDownload(id) }
+            }
+        }.show()
     }
 
     private fun newTab(u: String) {
