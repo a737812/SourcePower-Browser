@@ -35,7 +35,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Sprx · 追风版（GeckoView 内核）
+ * Sprx · 追风版 GeckoView 内核
  * 线条极简 UI：白底、黑色 1px 边框、无阴影、无彩色块。
  */
 class MainActivity : AppCompatActivity() {
@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         val s = GeckoSession(sb.build())
         s.open(runtime)
 
-        // 站点权限：必须弹窗询问用户（地理位置 / 通知 / DRM 等）
+        // 站点权限：必须弹窗询问用户 地理位置 / 通知 / DRM 等
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(
                 session: GeckoSession,
@@ -490,7 +490,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         body.addView(input)
-        body.addView(rowText("保存（新标签生效）") {
+        body.addView(rowText("保存 新标签生效") {
             prefs.edit().putString("ua", input.text.toString().trim()).apply()
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
             closePanel()

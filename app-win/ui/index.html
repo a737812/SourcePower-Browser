@@ -239,7 +239,7 @@
     wv.addEventListener('dom-ready', function () {
       if (store.settings.dark) wv.insertCSS('html{filter:invert(1) hue-rotate(180deg);background:#000}img,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}').catch(function () {});
     });
-    wv.addEventListener('render-process-gone', function () { $('#status-u').textContent = '页面已崩溃（Ctrl+R 恢复）'; });
+    wv.addEventListener('render-process-gone', function () { $('#status-u').textContent = '页面已崩溃 Ctrl+R 恢复'; });
   }
 
   function selectTab(i) {
@@ -396,8 +396,8 @@
         else if (k === 'm-find') openFind();
         else if (k === 'm-translate') translatePage();
         else if (k === 'm-ai') aiSummary();
-        else if (k === 'm-dark') { store.settings.dark = !store.settings.dark; save({ settings: store.settings }); toast(store.settings.dark ? '深色：开（刷新生效）' : '深色：关'); }
-        else if (k === 'm-images') { store.settings.images = !store.settings.images; save({ settings: store.settings }); toast(store.settings.images ? '图片：显示' : '图片：屏蔽（刷新生效）'); }
+        else if (k === 'm-dark') { store.settings.dark = !store.settings.dark; save({ settings: store.settings }); toast(store.settings.dark ? '深色：开 刷新生效' : '深色：关'); }
+        else if (k === 'm-images') { store.settings.images = !store.settings.images; save({ settings: store.settings }); toast(store.settings.images ? '图片：显示' : '图片：屏蔽 刷新生效'); }
         else if (k === 'm-clear') clearData();
         else if (k === 'm-settings') settingsPanel();
         else if (k === 'm-account') accountPanel();
@@ -523,9 +523,9 @@
     var s = store.settings || {};
     panel('SETTINGS', [
       '<div class="form">',
-      '<label>默认搜索引擎（%s 为关键词占位）</label>',
+      '<label>默认搜索引擎 %s 为关键词占位</label>',
       '<input id="set-engine" value="' + esc(s.engine || '') + '">',
-      '<label>自定义 User-Agent（留空为默认，新标签生效）</label>',
+      '<label>自定义 User-Agent 留空为默认，新标签生效</label>',
       '<input id="set-ua" value="' + esc(s.ua || '') + '">',
       '<label>深色模式</label>',
       '<div class="row" style="border:1px solid #000;padding:8px 10px"><span class="g">强制深色网页</span><div class="sw' + (s.dark ? ' on' : '') + '" id="set-dark"><i></i></div></div>',
@@ -555,7 +555,7 @@
       panel('ACCOUNT', [
         '<div class="form">',
         '<div class="note">已登录：' + esc(store.user || '') + '</div>',
-        '<button class="btn" id="a-pull">从云端拉取（覆盖本地）</button>',
+        '<button class="btn" id="a-pull">从云端拉取 覆盖本地</button>',
         '<button class="btn" id="a-push">上传本地数据到云端</button>',
         '<button class="btn" id="a-out">退出登录</button>',
         '</div>'
@@ -570,11 +570,11 @@
     }
     panel('ACCOUNT', [
       '<div class="form">',
-      '<label>用户名（3-20 位字母、数字、下划线或中文）</label>',
+      '<label>用户名 3-20 位字母、数字、下划线或中文</label>',
       '<input id="a-u" autocomplete="username">',
-      '<label>密码（至少 6 位）</label>',
+      '<label>密码 至少 6 位</label>',
       '<input id="a-p" type="password" autocomplete="current-password">',
-      '<label>确认密码（仅注册时）</label>',
+      '<label>确认密码 仅注册时</label>',
       '<input id="a-p2" type="password">',
       '<button class="btn" id="a-login">登录</button>',
       '<button class="btn" id="a-reg">注册</button>',
@@ -614,7 +614,7 @@
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.token },
       body: { bookmarks: store.bookmarks, history: (store.history || []).slice(0, 500), settings: store.settings }
-    }).then(function (r) { toast(r.json && r.json.ok ? ('已上传（' + (r.json.storage || 'kv') + '）') : '上传失败'); });
+    }).then(function (r) { toast(r.json && r.json.ok ? ('已上传 ' + (r.json.storage || 'kv') + '') : '上传失败'); });
   }
 
   function pullCloud() {
@@ -655,7 +655,7 @@
     if (t) t.wv.clearHistory && t.wv.clearHistory();
     store.history = [];
     save({ history: [] });
-    toast('已清除历史（Cookie 在设置中可清）');
+    toast('已清除历史 Cookie 在设置中可清');
   }
 
   /* ---------- 查找 ---------- */

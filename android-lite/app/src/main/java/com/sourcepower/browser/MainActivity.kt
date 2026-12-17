@@ -49,8 +49,8 @@ import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /**
- * Sprx · 极简版浏览器（系统 WebView 内核）
- * UI 规范：白底 + 黑色线条边框，无彩色、无阴影、无圆角（与源能搜索引擎 UI 一致）
+ * Sprx · 极简版浏览器 系统 WebView 内核
+ * UI 规范：白底 + 黑色线条边框，无彩色、无阴影、无圆角 与源能搜索引擎 UI 一致
  */
 class MainActivity : Activity() {
 
@@ -474,7 +474,7 @@ class MainActivity : Activity() {
             sb.append("<DT><A HREF=\"").append(o.optString("url")).append("\">").append(o.optString("title")).append("</A>\n")
         }
         sb.append("</DL><p>")
-        val items = arrayOf("导出书签（分享 HTML）", "从剪贴板导入书签")
+        val items = arrayOf("导出书签 分享 HTML", "从剪贴板导入书签")
         AlertDialog.Builder(this).setTitle("书签导入导出").setItems(items) { _, which ->
             if (which == 0) {
                 val i = Intent(Intent.ACTION_SEND); i.type = "text/html"
@@ -664,7 +664,7 @@ class MainActivity : Activity() {
         items.add("登录 SourcePower 账号"); acts.add { showAuth(false) }
         items.add("注册 SourcePower 账号"); acts.add { showAuth(true) }
         if (user != null) {
-            items.add("立即同步（上传到云端）"); acts.add { syncUp() }
+            items.add("立即同步 上传到云端"); acts.add { syncUp() }
             items.add("从云端拉取数据"); acts.add { syncDown() }
             items.add("退出登录"); acts.add { doLogout() }
         }
@@ -1014,7 +1014,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearAll() {
-        AlertDialog.Builder(this).setTitle("清除浏览数据").setMessage("清除历史记录、书签、下载记录、Cookie 与缓存（账号登录保留）")
+        AlertDialog.Builder(this).setTitle("清除浏览数据").setMessage("清除历史记录、书签、下载记录、Cookie 与缓存 账号登录保留")
             .setPositiveButton("清除") { _, _ ->
                 prefs.edit().putString("history", "[]").putString("bookmarks", "[]").putString("downloads", "[]").apply()
                 CookieManager.getInstance().removeAllCookies(null)
@@ -1025,14 +1025,14 @@ class MainActivity : Activity() {
     }
 
     private fun showAbout() {
-        AlertDialog.Builder(this).setTitle("Sprx").setMessage("Sprx · 极简版\n基于系统 WebView 内核\n默认搜索引擎：源能搜索 SourcePower（sprx.us.ci）\n支持 SourcePower 账号云同步\n版本 1.0.0")
+        AlertDialog.Builder(this).setTitle("Sprx").setMessage("Sprx · 极简版\n基于系统 WebView 内核\n默认搜索引擎：源能搜索 SourcePower sprx.us.ci\n支持 SourcePower 账号云同步\n版本 1.0.0")
             .setPositiveButton("确定", null).show()
     }
 
     private fun showAuth(isReg: Boolean) {
         val ll = LinearLayout(this); ll.orientation = LinearLayout.VERTICAL; ll.setPadding(dp(16), dp(8), dp(16), 0)
-        val u = EditText(this); u.hint = "用户名（3-20 位）"
-        val p = EditText(this); p.hint = "密码（6-64 位）"
+        val u = EditText(this); u.hint = "用户名 3-20 位"
+        val p = EditText(this); p.hint = "密码 6-64 位"
         p.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         val c = EditText(this); c.hint = "确认密码"
         c.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1054,7 +1054,7 @@ class MainActivity : Activity() {
                                 prefs.edit().putString("token", j.optString("token")).putString("user", j.optJSONObject("user")?.optString("username") ?: un).apply()
                                 Toast.makeText(this, if (isReg) "注册成功，已登录" else "登录成功", Toast.LENGTH_SHORT).show()
                             } else Toast.makeText(this, j.optString("error", "操作失败"), Toast.LENGTH_SHORT).show()
-                        } catch (e: Exception) { Toast.makeText(this, "网络异常（$code）", Toast.LENGTH_SHORT).show() }
+                        } catch (e: Exception) { Toast.makeText(this, "网络异常 $code", Toast.LENGTH_SHORT).show() }
                     }
                 }
             }.setNegativeButton("取消", null).show()
@@ -1074,7 +1074,7 @@ class MainActivity : Activity() {
         obj.put("settings", st)
         http("PUT", "/api/sync", obj.toString(), token) { code, text ->
             if (code == 200) Toast.makeText(this, "已上传到云端", Toast.LENGTH_SHORT).show()
-            else Toast.makeText(this, "同步失败（$code）", Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this, "同步失败 $code", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1093,7 +1093,7 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
                     }
                 } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
-            } else Toast.makeText(this, "拉取失败（$code）", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(this, "拉取失败 $code", Toast.LENGTH_SHORT).show()
         }
     }
 
