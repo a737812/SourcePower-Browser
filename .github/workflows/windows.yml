@@ -51,7 +51,10 @@ jobs:
       - name: Build (${{ matrix.flavor }})
         working-directory: app-win
         shell: pwsh
-        run: npx electron-builder --win nsis --${{ matrix.arch }} -p never -c.appId=${{ startsWith(matrix.flavor, 'latest') && 'us.plus' || 'us.lite' }}
+        run: |
+          $id = "${{ startsWith(matrix.flavor, 'latest') && 'us.plus' || 'us.lite' }}"
+          (Get-Content package.json -Raw) -replace '"appId": "[^"]*"', ('"appId": "' + $id + '"') | Set-Content -Encoding UTF8 package.json
+          npx electron-builder --win nsis --${{ matrix.arch }} -p never
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4

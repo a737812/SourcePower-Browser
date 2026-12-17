@@ -210,11 +210,15 @@ class MainActivity : AppCompatActivity() {
         attachCurrent()
         s.loadUri(url)
     }
+    private val urlMap = HashMap<GeckoSession, String>()
+    private fun curUrl(): String = urlMap[sessions[cur]] ?: urlBar.text.toString()
+
     private val histMap = HashMap<GeckoSession, ArrayList<String>>()
     private val posMap = HashMap<GeckoSession, Int>()
 
     private fun recordUrl(s: GeckoSession, url: String?) {
         if (url.isNullOrEmpty() || url == "about:blank") return
+        urlMap[s] = url
         val h = histMap[s] ?: ArrayList<String>().also { histMap[s] = it }
         var p = posMap[s] ?: 0
         if (p >= h.size) p = h.size - 1
@@ -286,13 +290,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- 深色 ----------
     private fun applyDark(s: GeckoSession) {
-        s.evaluateJS(
-            "(function(){if(document.getElementById('sprx-dark'))return;" +
-                "var st=document.createElement('style');st.id='sprx-dark';" +
-                "st.textContent='html{filter:invert(1) hue-rotate(180deg);background:#000}" +
-                "img,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}';" +
-                "document.documentElement.appendChild(st);})();"
-        )
+        val js = "(function(){if(document.getElementById('sprx-dark'))return;" +
+            "var st=document.createElement('style');st.id='sprx-dark';" +
+            "st.textContent='html{filter:invert(1) hue-rotate(180deg);background:#000}" +
+            "img,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}';" +
+            "document.documentElement.appendChild(st);})();"
+        s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
     }
 
     private fun updateDark() {
@@ -390,7 +393,7 @@ class MainActivity : AppCompatActivity() {
             addBookmark(); closePanel()
         })
         list.addView(divider())
-        list.addView(rowText("★ 书签") { showBookmarksid; })
+        list.addView(rowText("★ 书签") { showBookmarks() })
         list.addView(divider())
         list.addView(rowText("◷ 历史记录") { showHistory() })
         list.addView(divider())
@@ -411,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         list.addView(rowText("⌕ 页内查找") { showFind(); })
         list.addView(divider())
         list.addView(rowText("文 A 翻译此页") {
-            translate(sessions[cur].uri ?: urlBar.text.toString()); closePanel()
+            translate(curUrl()); closePanel()
         })
         list.addView(divider())
         list.addView(rowText("✎ 自定义 UA") { showUa(); })
@@ -475,7 +478,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addBookmark() {
-        val url = sessions[cur].uri ?: urlBar.text.toString()
+        val url = curUrl()
         val arr = JSONArray(prefs.getString("bookmarks", "[]"))
         arr.put(JSONObject().put("url", url).put("t", System.currentTimeMillis()))
         prefs.edit().putString("bookmarks", arr.toString()).apply()
