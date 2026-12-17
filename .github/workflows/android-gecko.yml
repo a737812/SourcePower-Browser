@@ -37,13 +37,13 @@ jobs:
         working-directory: android-gecko
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon > build.log 2>&1 || { grep -aA8 -E "^e: |What went wrong|Caused by|requires " build.log | head -60 | sed 's/^/::error::/' ; tail -3 build.log | sed 's/^/::error::/' ; exit 1; }
+          gradle assembleRelease --no-daemon > build.log 2>&1 || { grep -aA8 -E "^e: |What went wrong|Caused by|requires " build.log | head -60 | sed 's/^/::error::/' ; tail -3 build.log | sed 's/^/::error::/' ; exit 1; }
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Sprx-Gecko-debug-${{ github.run_number }}
-          path: android-gecko/app/build/outputs/apk/debug/*.apk
+          path: android-gecko/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Publish to GitHub Release
@@ -52,6 +52,6 @@ jobs:
           tag_name: v1.0.0-android-gecko
           name: Sprx v1.0.0 · Android 追风版
           body: Sprx 安卓追风版（GeckoView 内核）APK。官网 https://www.sprx.us.ci/download
-          files: android-gecko/app/build/outputs/apk/debug/*.apk
+          files: android-gecko/app/build/outputs/apk/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
