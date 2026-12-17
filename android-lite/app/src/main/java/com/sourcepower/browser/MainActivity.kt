@@ -2,6 +2,7 @@ package us.lite
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ClipboardManager
 import android.content.Context
@@ -33,6 +34,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -317,20 +319,9 @@ class MainActivity : Activity() {
             }
         }
 
-        webView.setDownloadListener { url, _, _, _, _ ->
-            try {
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val req = DownloadManager.Request(Uri.parse(url))
-                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                val id = dm.enqueue(req)
-                val arr = JSONArray(prefs.getString("downloads", "[]"))
-                val o = JSONObject(); o.put("url", url); o.put("id", id); o.put("t", System.currentTimeMillis())
-                arr.put(o)
-                prefs.edit().putString("downloads", arr.toString()).apply()
-                Toast.makeText(this, "开始下载", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "下载失败", Toast.LENGTH_SHORT).show()
-            }
+        webView.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+            val nm = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+            startDownload(url, nm)
         }
 
         // 手势：左右滑动前进 / 后退
@@ -720,14 +711,254 @@ class MainActivity : Activity() {
     }
 
     private fun showDownloads() {
-        val a = getArr("downloads")
-        if (a.length() == 0) { AlertDialog.Builder(this).setTitle("下载记录").setMessage("暂无下载记录").setPositiveButton("确定", null).show(); return }
-        val items = ArrayList<String>()
-        for (i in 0 until a.length()) {
-            val o = a.optJSONObject(i) ?: continue
-            items.add(o.optString("url"))
+        val arr = getArr("dl_jobs")
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        if (arr.length() == 0) {
+            val t = TextView(this)
+            t.text = "暂无下载记录"
+            t.setTextColor(Color.BLACK)
+            t.textSize = 13f
+            t.setPadding(dp(6), dp(18), dp(6), dp(18))
+            body.addView(t)
         }
-        AlertDialog.Builder(this).setTitle("下载记录").setItems(items.toTypedArray()) { _, _ -> }.show()
+        for (i in arr.length() - 1 downTo 0) {
+            val o = arr.optJSONObject(i) ?: continue
+            val nm = o.optString("name")
+            val st = o.optString("state")
+            val total = o.optLong("total")
+            val done = o.optLong("done")
+            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+            val tv = TextView(this)
+            tv.text = nm + "\n" + st + " " + pct + "%"
+            tv.setTextColor(Color.BLACK)
+            tv.textSize = 13f
+            tv.setPadding(dp(6), dp(10), dp(6), dp(10))
+            tv.setOnClickListener { dlMenu(o) }
+            body.addView(tv)
+            val dv = View(this)
+            dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
+            body.addView(dv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        val sc = ScrollView(this)
+        sc.addView(body)
+        sheet("下载", sc)
+    }
+
+    private fun sheet(title: String, content: View) {
+        val d = Dialog(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.WHITE)
+        root.setPadding(dp(14), dp(14), dp(14), dp(14))
+        root.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        val t = TextView(this)
+        t.text = title
+        t.textSize = 16f
+        t.setTextColor(Color.BLACK)
+        t.setPadding(0, 0, 0, dp(10))
+        root.addView(t)
+        root.addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        d.setContentView(root)
+        d.show()
+    }
+
+    private fun dlMenu(o: JSONObject) {
+        val id = o.optLong("id")
+        val st = o.optString("state")
+        val items = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (st == "run") { items.add("暂停"); acts.add { pauseDownload(id) } }
+        if (st == "pause" || st == "fail") { items.add("继续"); acts.add { resumeDownload(id) } }
+        if (st == "done") {
+            items.add("用其他应用打开"); acts.add { openDownload(o) }
+        }
+        if (st != "done") { items.add("取消下载"); acts.add { cancelDownload(id) } }
+        items.add("删除记录"); acts.add { removeDownload(id) }
+        AlertDialog.Builder(this).setTitle(o.optString("name")).setItems(items.toTypedArray()) { _, w -> acts[w]() }.show()
+    }
+
+    private fun dlPaused = HashSet<Long>()
+    private val dlActive = HashMap<Long, Boolean>()
+    private val dlConn = HashMap<Long, HttpURLConnection>()
+
+    private fun findJob(id: Long): Pair<JSONArray, Int> {
+        val arr = getArr("dl_jobs")
+        for (i in 0 until arr.length()) {
+            if (arr.optJSONObject(i)?.optLong("id") == id) return Pair(arr, i)
+        }
+        return Pair(arr, -1)
+    }
+
+    private fun updateJob(id: Long, done: Long, total: Long, state: String) {
+        val (arr, idx) = findJob(id)
+        if (idx < 0) return
+        val o = arr.optJSONObject(idx) ?: return
+        o.put("done", done)
+        if (total > 0) o.put("total", total)
+        o.put("state", state)
+        arr.put(idx, o)
+        saveArr("dl_jobs", arr)
+    }
+
+    private fun startDownload(url: String, nameIn: String) {
+        try {
+            val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "sprx")
+            dir.mkdirs()
+            var nm = nameIn
+            if (nm.isBlank()) nm = Uri.parse(url).lastPathSegment ?: ("file_" + System.currentTimeMillis())
+            nm = nm.replace("/", "_")
+            val f = File(dir, nm)
+            if (f.exists()) {
+                var k = 1
+                while (true) {
+                    val g = File(dir, k.toString() + "_" + nm)
+                    if (!g.exists()) break
+                    k++
+                }
+            }
+            val target = if (f.exists()) File(dir, System.currentTimeMillis() + "_" + nm) else f
+            val id = System.currentTimeMillis()
+            val arr = getArr("dl_jobs")
+            arr.put(JSONObject().put("id", id).put("url", url).put("name", target.name).put("path", target.absolutePath).put("total", 0L).put("done", 0L).put("state", "run").put("t", System.currentTimeMillis()))
+            saveArr("dl_jobs", arr)
+            runDownload(id)
+            Toast.makeText(this, "开始下载：" + target.name, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "下载失败：" + e.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun runDownload(id: Long) {
+        if (dlActive[id] == true) return
+        val (arr, idx) = findJob(id)
+        if (idx < 0) return
+        val job = arr.optJSONObject(idx) ?: return
+        dlActive[id] = true
+        dlPaused.remove(id)
+        Thread {
+            var conn: HttpURLConnection? = null
+            var total = job.optLong("total")
+            try {
+                val path = job.optString("path")
+                val f = File(path)
+                var have = if (f.exists()) f.length() else 0L
+                conn = URL(job.optString("url")).openConnection() as HttpURLConnection
+                dlConn[id] = conn
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 Sprx/1.0")
+                if (have > 0) conn.setRequestProperty("Range", "bytes=" + have + "-")
+                val code = conn.responseCode
+                if (code == 416) { updateJob(id, have, have, "done"); return@Thread }
+                if (code != 200 && code != 206) { updateJob(id, have, total, "fail"); return@Thread }
+                if (code == 200) have = 0L
+                val cr = conn.getHeaderField("Content-Range")
+                val cl = conn.contentLengthLong
+                total = when {
+                    code == 206 && cr != null && cr.contains("/") -> cr.substringAfter("/").toLongOrNull() ?: total
+                    cl > 0 -> have + cl
+                    else -> total
+                }
+                updateJob(id, have, total, "run")
+                conn.inputStream.use { inp ->
+                    FileOutputStream(f, code == 206).use { out ->
+                        val buf = ByteArray(65536)
+                        var lastSave = System.currentTimeMillis()
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            have += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastSave > 500) {
+                                lastSave = now
+                                updateJob(id, have, total, "run")
+                            }
+                        }
+                    }
+                }
+                updateJob(id, have, if (total > 0) total else have, "done")
+                Toast.makeText(this, "下载完成：" + job.optString("name"), Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                val done = if (File(job.optString("path")).exists()) File(job.optString("path")).length() else job.optLong("done")
+                updateJob(id, done, total, if (dlPaused.contains(id)) "pause" else "pause")
+            } finally {
+                dlConn.remove(id)
+                dlActive.remove(id)
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    private fun pauseDownload(id: Long) {
+        dlPaused.add(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        val o = if (idx >= 0) arr.optJSONObject(idx) else null
+        if (o != null) updateJob(id, o.optLong("done"), o.optLong("total"), "pause")
+    }
+
+    private fun resumeDownload(id: Long) {
+        updateJob(id, findJob(id).let { p -> p.first.optJSONObject(p.second)?.optLong("done") ?: 0L }, findJob(id).let { p -> p.first.optJSONObject(p.second)?.optLong("total") ?: 0L }, "run")
+        runDownload(id)
+    }
+
+    private fun cancelDownload(id: Long) {
+        dlPaused.add(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        if (idx >= 0) {
+            val o = arr.optJSONObject(idx)
+            if (o != null) try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            arr.remove(idx)
+            saveArr("dl_jobs", arr)
+        }
+        Toast.makeText(this, "已取消下载", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeDownload(id: Long) {
+        val (arr, idx) = findJob(id)
+        if (idx >= 0) { arr.remove(idx); saveArr("dl_jobs", arr) }
+        showDownloads()
+    }
+
+    private fun openDownload(o: JSONObject) {
+        try {
+            val f = File(o.optString("path"))
+            if (!f.exists()) { Toast.makeText(this, "文件不存在", Toast.LENGTH_SHORT).show(); return }
+            val uri = Uri.parse("content://us.lite.files/" + Uri.encode(f.name))
+            val mime = mimeOf(f.name)
+            val i = Intent(Intent.ACTION_VIEW)
+            i.setDataAndType(uri, mime)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(i, "用其他应用打开"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "没有可用的打开方式", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun mimeOf(name: String): String {
+        val e = name.substringAfterLast('.', "").lowercase()
+        return when (e) {
+            "apk" -> "application/vnd.android.package-archive"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "txt", "log", "md" -> "text/plain"
+            "html", "htm" -> "text/html"
+            "pdf" -> "application/pdf"
+            "mp4" -> "video/mp4"
+            "mp3" -> "audio/mpeg"
+            "zip" -> "application/zip"
+            "json" -> "application/json"
+            else -> "*/*"
+        }
     }
 
     private fun clearAll() {
@@ -855,18 +1086,8 @@ class MainActivity : Activity() {
     }
 
     private fun downloadImage(u: String) {
-        try {
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(u))
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            val name = "sprx_" + System.currentTimeMillis() + ".img"
-            try { req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name) } catch (e: Exception) {}
-            val id = dm.enqueue(req)
-            val arr = JSONArray(prefs.getString("downloads", "[]"))
-            arr.put(JSONObject().put("url", u).put("id", id).put("t", System.currentTimeMillis()))
-            prefs.edit().putString("downloads", arr.toString()).apply()
-            Toast.makeText(this, "开始下载图片", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) { Toast.makeText(this, "下载失败", Toast.LENGTH_SHORT).show() }
+        val ext = u.substringBefore('?').substringAfterLast('.', "img").take(5).replace(Regex("[^a-zA-Z0-9]"), "")
+        startDownload(u, "sprx_" + System.currentTimeMillis() + "." + (if (ext.isBlank()) "img" else ext))
     }
 
     private fun newTab(u: String) {
