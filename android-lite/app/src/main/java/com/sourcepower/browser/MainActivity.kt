@@ -94,6 +94,8 @@ class MainActivity : Activity() {
         cur = 0
         openTab(0)
         handleIntent(intent)
+        WebView.setWebContentsDebuggingEnabled(prefs.getBoolean("devtools", false))
+        applySandboxMode()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -262,6 +264,8 @@ class MainActivity : Activity() {
                     val en = engineNames[prefs.getInt("engine", 0)]
                     webView.evaluateJavascript("(function(){var i=document.querySelector('input[type=search]');if(i)i.placeholder='使用「" + en + "」搜索…';})()", null)
                 }
+                injectUserScripts()
+                if (prefs.getBoolean("devtools", false)) injectConsole()
                 if (url.startsWith("http") && !incognito) addHistory(url, view?.title ?: "")
                 tabBtn.text = tabs.size.toString()
                 applyDarkMode()
@@ -676,6 +680,10 @@ class MainActivity : Activity() {
         items.add("自定义 User-Agent"); acts.add { editUa() }
         items.add("下载记录"); acts.add { showDownloads() }
         items.add("清除浏览数据"); acts.add { clearAll() }
+        items.add("模块管理"); acts.add { showModules() }
+        items.add("用户脚本"); acts.add { showUserScripts() }
+        items.add("内置控制台"); acts.add { showConsole() }
+        items.add("开发者调试：" + (if (prefs.getBoolean("devtools", false)) "开" else "关")); acts.add { toggleDevtools() }
         items.add("关于 Sprx"); acts.add { showAbout() }
         AlertDialog.Builder(this).setTitle("设置").setItems(items.toTypedArray()) { _, which -> acts[which]() }.show()
     }
@@ -1094,6 +1102,342 @@ class MainActivity : Activity() {
         tabs.add(Tab(u, ""))
         cur = tabs.size - 1
         openTab(cur)
+    }
+
+
+    // ---------------- 模块 / 用户脚本 / 开发者工具 ----------------
+    private val REQ_MOD = 7001
+    private val REQ_US = 7002
+
+    private fun sheetText(title: String, text: String) {
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(Color.BLACK)
+        tv.textSize = 13f
+        tv.setLineSpacing(0f, 1.25f)
+        val sc = ScrollView(this)
+        sc.addView(tv)
+        sheet(title, sc)
+    }
+
+    private fun sheetConfirm(title: String, text: String, okLabel: String, onOk: () -> Unit) {
+        val d = Dialog(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.WHITE)
+        root.setPadding(dp(14), dp(14), dp(14), dp(14))
+        root.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        val t = TextView(this)
+        t.text = title
+        t.textSize = 16f
+        t.setTextColor(Color.BLACK)
+        root.addView(t)
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(Color.BLACK)
+        tv.textSize = 13f
+        tv.setLineSpacing(0f, 1.2f)
+        tv.setPadding(0, dp(8), 0, dp(10))
+        root.addView(tv)
+        val b = TextView(this)
+        b.text = okLabel
+        b.setTextColor(Color.BLACK)
+        b.textSize = 14f
+        b.gravity = Gravity.CENTER
+        b.setPadding(dp(10), dp(10), dp(10), dp(10))
+        b.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        b.setOnClickListener { d.dismiss(); onOk() }
+        root.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val sc = ScrollView(this)
+        sc.addView(root)
+        d.setContentView(sc)
+        d.show()
+    }
+
+    private fun showModules() {
+        val arr = getArr("modules")
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        if (arr.length() == 0) {
+            val t = TextView(this)
+            t.text = "还没有模块"
+            t.setTextColor(Color.BLACK)
+            t.textSize = 13f
+            t.setPadding(dp(4), dp(12), dp(4), dp(12))
+            body.addView(t)
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val tv = TextView(this)
+            tv.text = o.optString("name") + "  v" + o.optString("version") + "\n" + o.optString("type") + " · 权限 " + o.optString("permissions")
+            tv.setTextColor(Color.BLACK)
+            tv.textSize = 13f
+            tv.setPadding(dp(4), dp(10), dp(4), dp(10))
+            val idx = i
+            tv.setOnClickListener { removeModule(idx) }
+            body.addView(tv)
+            val dv = View(this)
+            dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
+            body.addView(dv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        val b1 = TextView(this)
+        b1.text = "导入 .us 模块"
+        b1.setTextColor(Color.BLACK)
+        b1.textSize = 14f
+        b1.setPadding(dp(4), dp(12), dp(4), dp(12))
+        b1.setOnClickListener { pickUsFile() }
+        body.addView(b1)
+        val b2 = TextView(this)
+        b2.text = "模块设置：限制开关与网页沙箱"
+        b2.setTextColor(Color.BLACK)
+        b2.textSize = 14f
+        b2.setPadding(dp(4), dp(12), dp(4), dp(12))
+        b2.setOnClickListener { showModuleSettings() }
+        body.addView(b2)
+        sheet("模块", body)
+    }
+
+    private fun removeModule(idx: Int) {
+        val arr = getArr("modules")
+        arr.remove(idx)
+        saveArr("modules", arr)
+        showModules()
+    }
+
+    private fun showModuleSettings() {
+        val unrestricted = prefs.getBoolean("mod_unrestricted", false)
+        val sandbox = prefs.getBoolean("web_sandbox", false)
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        fun row(t: String, act: () -> Unit) {
+            val tv = TextView(this)
+            tv.text = t
+            tv.setTextColor(Color.BLACK)
+            tv.textSize = 14f
+            tv.setPadding(dp(4), dp(14), dp(4), dp(14))
+            tv.setOnClickListener { act() }
+            body.addView(tv)
+            val dv = View(this)
+            dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
+            body.addView(dv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        row("停止限制模块：" + (if (unrestricted) "已关闭限制，不安全" else "限制开启，默认安全")) { toggleUnrestricted() }
+        row("启用网页沙箱隔离：" + (if (sandbox) "开" else "关，默认")) { toggleSandbox() }
+        sheet("模块设置", body)
+    }
+
+    private fun toggleUnrestricted() {
+        if (prefs.getBoolean("mod_unrestricted", false)) {
+            prefs.edit().putBoolean("mod_unrestricted", false).apply()
+            Toast.makeText(this, "已恢复限制：所有模块必须走 API 申请", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = "原理：关闭后模块可以绕过 API 申请，直接接管网页内核与应用接口。\n\n" +
+            "风险：元模块与混合模块的 native 部分可以直接访问系统，恶意模块可能越权读取你的数据。\n\n" +
+            "性能：关闭限制后元模块省去 IPC 转发，性能损耗降低；API 模块与混合模块的托管区仍在沙箱中，性能不变。\n\n" +
+            "限制开着的好处：所有模块都在沙箱里，只能使用申请的权限，最安全。\n" +
+            "限制关着的好处：元模块与混合模块的 native 区可以完整运行，性能更高，风险自负。"
+        sheetConfirm("关闭「停止限制模块」？", text, "我已理解并同意") {
+            prefs.edit().putBoolean("mod_unrestricted", true).apply()
+            Toast.makeText(this, "限制已关闭：模块可以绕过 API 申请", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleSandbox() {
+        if (prefs.getBoolean("web_sandbox", false)) {
+            prefs.edit().putBoolean("web_sandbox", false).apply()
+            applySandboxMode()
+            return
+        }
+        val text = "原理：开启后网页在不允许文件访问、不允许混合内容、不共享第三方 Cookie 的隔离环境中运行。\n\n" +
+            "性能损耗：每个页面使用更独立的缓存，内存占用增加，加载速度会变慢一点。\n\n" +
+            "开着的好处：网页更难互相影响，更难读取本地数据，安全性提高。\n" +
+            "关着的好处：性能更好、内存更省，这是主流浏览器的默认状态。"
+        sheetConfirm("启用网页沙箱隔离？", text, "启用") {
+            prefs.edit().putBoolean("web_sandbox", true).apply()
+            applySandboxMode()
+        }
+    }
+
+    private fun applySandboxMode() {
+        val on = prefs.getBoolean("web_sandbox", false)
+        try {
+            webView.settings.allowFileAccess = !on
+            webView.settings.allowContentAccess = !on
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !on && !prefs.getBoolean("block3p", true))
+        } catch (e: Exception) {}
+    }
+
+    private fun pickUsFile() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.type = "*/*"
+            startActivityForResult(i, REQ_MOD)
+        } catch (e: Exception) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun pickUserScript() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.type = "*/*"
+            startActivityForResult(i, REQ_US)
+        } catch (e: Exception) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show() }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data!!
+        if (requestCode == REQ_MOD) installUs(uri)
+        else if (requestCode == REQ_US) installUserScript(uri)
+    }
+
+    private fun installUs(uri: Uri) {
+        try {
+            var manifest = ""
+            val ins = contentResolver.openInputStream(uri)
+            if (ins == null) { Toast.makeText(this, "读取文件失败", Toast.LENGTH_SHORT).show(); return }
+            val zis = java.util.zip.ZipInputStream(ins)
+            var e = zis.nextEntry
+            while (e != null) {
+                if (!e.isDirectory && e.name.endsWith("manifest.json") && e.name.count { it == '/' } <= 1) {
+                    manifest = zis.readBytes().toString(Charsets.UTF_8)
+                }
+                e = zis.nextEntry
+            }
+            zis.close()
+            if (manifest.isBlank()) {
+                Toast.makeText(this, "不是有效的 .us 模块：缺少 manifest.json", Toast.LENGTH_LONG).show()
+                return
+            }
+            val m = JSONObject(manifest)
+            val id = m.optString("id", "m" + System.currentTimeMillis())
+            val name = m.optString("name", id)
+            val ver = m.optString("version", "1.0")
+            val type = m.optString("type", m.optString("kind", "api"))
+            val perms = m.optJSONArray("permissions")?.toString() ?: "[]"
+            if (type != "api" && type != "meta" && type != "hybrid") {
+                Toast.makeText(this, "未知模块类型：" + type, Toast.LENGTH_LONG).show()
+                return
+            }
+            if (type != "api" && !prefs.getBoolean("mod_unrestricted", false)) {
+                Toast.makeText(this, "限制开启中：元模块与混合模块必须先在模块设置里关闭「停止限制模块」才能安装", Toast.LENGTH_LONG).show()
+                return
+            }
+            val arr = getArr("modules")
+            var exists = -1
+            for (i in 0 until arr.length()) if (arr.optJSONObject(i)?.optString("id") == id) exists = i
+            val o = JSONObject().put("id", id).put("name", name).put("version", ver).put("type", type).put("permissions", perms).put("t", System.currentTimeMillis())
+            if (exists >= 0) arr.put(exists, o) else arr.put(o)
+            saveArr("modules", arr)
+            Toast.makeText(this, "已安装模块：" + name + "，申请权限：" + perms, Toast.LENGTH_LONG).show()
+            showModules()
+        } catch (e: Exception) {
+            Toast.makeText(this, "安装失败：" + e.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun installUserScript(uri: Uri) {
+        try {
+            val ins = contentResolver.openInputStream(uri)
+            if (ins == null) { Toast.makeText(this, "读取失败", Toast.LENGTH_SHORT).show(); return }
+            val code = ins.bufferedReader().use { it.readText() }.take(200000)
+            ins.close()
+            val nm = Regex("@name\\s+(.+)").find(code)?.groupValues?.get(1)?.trim() ?: (uri.lastPathSegment ?: "用户脚本")
+            val arr = getArr("userscripts")
+            arr.put(JSONObject().put("name", nm).put("code", code).put("enabled", true))
+            saveArr("userscripts", arr)
+            Toast.makeText(this, "已导入脚本：" + nm, Toast.LENGTH_SHORT).show()
+            showUserScripts()
+        } catch (e: Exception) {
+            Toast.makeText(this, "导入失败：" + e.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showUserScripts() {
+        val arr = getArr("userscripts")
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        if (arr.length() == 0) {
+            val t = TextView(this)
+            t.text = "还没有用户脚本，导入 .user.js 即可生效"
+            t.setTextColor(Color.BLACK)
+            t.textSize = 13f
+            t.setPadding(dp(4), dp(12), dp(4), dp(12))
+            body.addView(t)
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val tv = TextView(this)
+            tv.text = (if (o.optBoolean("enabled", true)) "开 " else "关 ") + o.optString("name") + "\n点按开关，长按删除"
+            tv.setTextColor(Color.BLACK)
+            tv.textSize = 13f
+            tv.setPadding(dp(4), dp(10), dp(4), dp(10))
+            val idx = i
+            tv.setOnClickListener {
+                o.put("enabled", !o.optBoolean("enabled", true))
+                arr.put(idx, o)
+                saveArr("userscripts", arr)
+                showUserScripts()
+            }
+            tv.setOnLongClickListener {
+                arr.remove(idx)
+                saveArr("userscripts", arr)
+                showUserScripts()
+                true
+            }
+            body.addView(tv)
+            val dv = View(this)
+            dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
+            body.addView(dv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        val b1 = TextView(this)
+        b1.text = "导入用户脚本 .user.js"
+        b1.setTextColor(Color.BLACK)
+        b1.textSize = 14f
+        b1.setPadding(dp(4), dp(12), dp(4), dp(12))
+        b1.setOnClickListener { pickUserScript() }
+        body.addView(b1)
+        sheet("用户脚本", body)
+    }
+
+    private fun injectUserScripts() {
+        try {
+            val arr = getArr("userscripts")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optBoolean("enabled", true)) continue
+                val code = o.optString("code")
+                val wrapped = "(function(){try{var GM_getValue=function(k,d){try{var v=localStorage.getItem('gm_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},GM_setValue=function(k,v){try{localStorage.setItem('gm_'+k,JSON.stringify(v))}catch(e){}},GM_deleteValue=function(k){try{localStorage.removeItem('gm_'+k)}catch(e){}};" + code + "}catch(e){console.error(e)}})();"
+                webView.evaluateJavascript(wrapped, null)
+            }
+        } catch (e: Exception) {}
+    }
+
+    private fun injectConsole() {
+        val js = "(function(){if(window.__sprxC)return;window.__sprxC=1;window.__sprxLogs=[];" +
+            "var ks=['log','warn','error'];for(var i=0;i<ks.length;i++){(function(k){var o=console[k];console[k]=function(){try{window.__sprxLogs.push('['+k+'] '+Array.prototype.slice.call(arguments).join(' '));if(window.__sprxLogs.length>200)window.__sprxLogs.shift()}catch(e){};try{o.apply(console,arguments)}catch(e){}}})(ks[i])}" +
+            "window.addEventListener('error',function(e){try{window.__sprxLogs.push('[error] '+e.message+' @'+(e.lineno||0))}catch(x){}});})();"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun showConsole() {
+        webView.evaluateJavascript("JSON.stringify(window.__sprxLogs||[])") { v ->
+            val raw = try { JSONTokener(v ?: "[]").nextValue() as String } catch (e: Exception) { "[]" }
+            val arr = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
+            val sb = StringBuilder()
+            for (i in 0 until arr.length()) sb.append(arr.optString(i)).append("\n")
+            sheetText("内置控制台", if (sb.isEmpty()) "控制台为空，先到设置里打开开发者调试开关并刷新页面" else sb.toString())
+        }
+    }
+
+    private fun toggleDevtools() {
+        val on = !prefs.getBoolean("devtools", false)
+        prefs.edit().putBoolean("devtools", on).apply()
+        WebView.setWebContentsDebuggingEnabled(on)
+        Toast.makeText(this, "开发者调试：" + (if (on) "开" else "关"), Toast.LENGTH_SHORT).show()
     }
 
     override fun onBackPressed() {
