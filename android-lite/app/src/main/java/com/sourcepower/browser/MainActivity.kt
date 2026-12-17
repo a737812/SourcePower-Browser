@@ -94,8 +94,8 @@ class MainActivity : Activity() {
         cur = 0
         openTab(0)
         handleIntent(intent)
-        WebView.setWebContentsDebuggingEnabled(prefs.getBoolean("devtools", false))
-        applySandboxMode()
+        try { WebView.setWebContentsDebuggingEnabled(prefs.getBoolean("devtools", false)) } catch (e: Exception) {}
+        try { applySandboxMode() } catch (e: Exception) {}
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1144,6 +1144,59 @@ class MainActivity : Activity() {
         val ext = u.substringBefore('?').substringAfterLast('.', "img").take(5).replace(Regex("[^a-zA-Z0-9]"), "")
         val nm = "sprx_" + System.currentTimeMillis() + "." + (if (ext.isBlank()) "img" else ext)
         confirmDownload(u, nm)
+    }
+
+    private fun newDownloadTask() {
+        val d = Dialog(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.WHITE)
+        root.setPadding(dp(14), dp(14), dp(14), dp(14))
+        root.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        val t = TextView(this)
+        t.text = "新建下载任务"
+        t.textSize = 16f
+        t.setTextColor(Color.BLACK)
+        root.addView(t)
+        val eUrl = EditText(this)
+        eUrl.hint = "下载链接，以 http 或 https 开头"
+        eUrl.setHintTextColor(Color.parseColor("#999999"))
+        eUrl.setTextColor(Color.BLACK)
+        eUrl.textSize = 13f
+        eUrl.setSingleLine(true)
+        eUrl.setPadding(dp(6), dp(8), dp(6), dp(8))
+        eUrl.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        root.addView(eUrl)
+        val eName = EditText(this)
+        eName.hint = "文件名，可留空自动识别"
+        eName.setHintTextColor(Color.parseColor("#999999"))
+        eName.setTextColor(Color.BLACK)
+        eName.textSize = 13f
+        eName.setSingleLine(true)
+        eName.setPadding(dp(6), dp(8), dp(6), dp(8))
+        eName.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        root.addView(eName)
+        val b = TextView(this)
+        b.text = "下一步：确认下载"
+        b.setTextColor(Color.BLACK)
+        b.textSize = 14f
+        b.gravity = Gravity.CENTER
+        b.setPadding(dp(10), dp(10), dp(10), dp(10))
+        b.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        b.setOnClickListener {
+            val u = eUrl.text.toString().trim()
+            if (u.isEmpty() || !(u.startsWith("http://") || u.startsWith("https://"))) {
+                Toast.makeText(this, "请输入以 http 或 https 开头的链接", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            var nm = eName.text.toString().trim()
+            if (nm.isEmpty()) nm = Uri.parse(u).lastPathSegment ?: ("download_" + System.currentTimeMillis())
+            d.dismiss()
+            confirmDownload(u, nm)
+        }
+        root.addView(b)
+        d.setContentView(root)
+        d.show()
     }
 
     private fun confirmDownload(url: String, name: String) {
