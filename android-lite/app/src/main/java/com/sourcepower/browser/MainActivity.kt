@@ -817,7 +817,7 @@ class MainActivity : Activity() {
                     k++
                 }
             }
-            val target = if (f.exists()) File(dir, System.currentTimeMillis() + "_" + nm) else f
+            val target = if (f.exists()) File(dir, System.currentTimeMillis().toString() + "_" + nm) else f
             val id = System.currentTimeMillis()
             val arr = getArr("dl_jobs")
             arr.put(JSONObject().put("id", id).put("url", url).put("name", target.name).put("path", target.absolutePath).put("total", 0L).put("done", 0L).put("state", "run").put("t", System.currentTimeMillis()))
