@@ -26,8 +26,8 @@
   <div class="wrap">
     <div class="logo"><img src="sprx.svg" alt="SP"></div>
     <h1>SPRX</h1>
-    <form action="https://sprx.us.ci/search" method="get">
-      <input type="search" name="q" placeholder="使用源能搜索…" autofocus autocomplete="off" enterkeyhint="search">
+    <form action="https://sprx.us.ci/search" method="get" onsubmit="event.preventDefault();var q=this.q.value.trim();if(!q)return false;location.href=(window.SprxHost&&SprxHost.searchUrl)?SprxHost.searchUrl(q):('https://sprx.us.ci/search?q='+encodeURIComponent(q));return false;">
+      <input type="search" name="q" placeholder="搜索或输入网址…" autofocus autocomplete="off" enterkeyhint="search">
     </form>
     <div class="quick">
       <a href="https://sprx.us.ci/">源能搜索</a>

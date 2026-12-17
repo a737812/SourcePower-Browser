@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -223,6 +224,8 @@ class MainActivity : Activity() {
         root.addView(webView)
         setContentView(root)
 
+        webView.addJavascriptInterface(JsBridge(), "SprxHost")
+        setupLongPress()
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -252,6 +255,10 @@ class MainActivity : Activity() {
                     tabs[cur].title = view?.title ?: ""
                 }
                 if (url != homeUrl) urlBar.setText(url)
+                if (url == homeUrl) {
+                    val en = engineNames[prefs.getInt("engine", 0)]
+                    webView.evaluateJavascript("(function(){var i=document.querySelector('input[type=search]');if(i)i.placeholder='使用「" + en + "」搜索…';})()", null)
+                }
                 if (url.startsWith("http") && !incognito) addHistory(url, view?.title ?: "")
                 tabBtn.text = tabs.size.toString()
                 applyDarkMode()
@@ -808,6 +815,63 @@ class MainActivity : Activity() {
 
     private fun alert(t: String, m: String) {
         AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("确定", null).show()
+    }
+
+    inner class JsBridge {
+        @JavascriptInterface
+        fun searchUrl(q: String): String = this@MainActivity.searchUrl(q)
+        @JavascriptInterface
+        fun engineName(): String = engineNames[prefs.getInt("engine", 0)]
+    }
+
+    private fun setupLongPress() {
+        webView.setOnLongClickListener {
+            val hr = webView.hitTestResult
+            val img = if (hr.type == android.webkit.WebView.HitTestResult.IMAGE_TYPE ||
+                          hr.type == android.webkit.WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hr.extra else null
+            val hit = webView.hitTestResult.extra ?: ""
+            if (!img.isNullOrEmpty()) {
+                val items = arrayOf("保存图片", "复制图片地址", "新标签页打开图片")
+                AlertDialog.Builder(this).setTitle("图片").setItems(items) { _, w ->
+                    when (w) {
+                        0 -> downloadImage(img)
+                        1 -> { val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; cm.setPrimaryClip(android.content.ClipData.newPlainText("url", img)); Toast.makeText(this, "已复制图片地址", Toast.LENGTH_SHORT).show() }
+                        else -> newTab(img)
+                    }
+                }.show()
+                true
+            } else if (hit.startsWith("http")) {
+                val items = arrayOf("复制链接地址", "新标签页打开")
+                AlertDialog.Builder(this).setTitle("链接").setItems(items) { _, w ->
+                    when (w) {
+                        0 -> { val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; cm.setPrimaryClip(android.content.ClipData.newPlainText("url", hit)); Toast.makeText(this, "已复制链接", Toast.LENGTH_SHORT).show() }
+                        else -> newTab(hit)
+                    }
+                }.show()
+                true
+            } else false
+        }
+    }
+
+    private fun downloadImage(u: String) {
+        try {
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val req = DownloadManager.Request(Uri.parse(u))
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            val name = "sprx_" + System.currentTimeMillis() + ".img"
+            try { req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name) } catch (e: Exception) {}
+            val id = dm.enqueue(req)
+            val arr = JSONArray(prefs.getString("downloads", "[]"))
+            arr.put(JSONObject().put("url", u).put("id", id).put("t", System.currentTimeMillis()))
+            prefs.edit().putString("downloads", arr.toString()).apply()
+            Toast.makeText(this, "开始下载图片", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(this, "下载失败", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun newTab(u: String) {
+        tabs.add(Tab(u, ""))
+        cur = tabs.size - 1
+        openTab(cur)
     }
 
     override fun onBackPressed() {
