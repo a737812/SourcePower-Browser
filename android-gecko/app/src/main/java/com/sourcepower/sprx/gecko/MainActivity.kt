@@ -191,6 +191,7 @@ class MainActivity : AppCompatActivity() {
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?, permissions: List<GeckoSession.PermissionDelegate.ContentPermission>, isTopLevel: Boolean) {
                 recordUrl(session, url)
+                if (isTopLevel && url != null && url.startsWith("http")) injectUserScriptsTo(session)
                 if (session === sessions.getOrNull(cur)) {
                     urlBar.setText(url ?: "")
                     urlBar.setSelection(urlBar.text.length)
@@ -417,6 +418,10 @@ class MainActivity : AppCompatActivity() {
             translate(curUrl()); closePanel()
         })
         list.addView(divider())
+        list.addView(rowText("模块") { showModules() })
+        list.addView(divider())
+        list.addView(rowText("用户脚本") { showUserScripts() })
+        list.addView(divider())
         list.addView(rowText("✎ 自定义 UA") { showUa(); })
         list.addView(divider())
         list.addView(rowText("⌫ 清除浏览数据") {
@@ -534,6 +539,214 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
             }
         }.start()
+    }
+
+
+    // ---------- 模块 / 用户脚本 ----------
+    private val REQ_MOD = 7001
+    private val REQ_US = 7002
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        if (requestCode == REQ_MOD) installUs(data.data!!)
+        else if (requestCode == REQ_US) installUserScript(data.data!!)
+    }
+
+    private fun showModules() {
+        val (box, body) = panel("模块")
+        val sc = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val arr = JSONArray(prefs.getString("modules", "[]"))
+        if (arr.length() == 0) list.addView(rowText("还没有模块"))
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val idx = i
+            list.addView(rowText(o.optString("name") + " v" + o.optString("version") + "\n" + o.optString("type") + " · 权限 " + o.optString("permissions")) {
+                arr.remove(idx)
+                prefs.edit().putString("modules", arr.toString()).apply()
+                showModules()
+            })
+            list.addView(divider())
+        }
+        list.addView(rowText("导入 .us 模块") {
+            try {
+                val i2 = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                i2.addCategory(Intent.CATEGORY_OPENABLE)
+                i2.type = "*/*"
+                startActivityForResult(i2, REQ_MOD)
+            } catch (e: Exception) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show() }
+            closePanel()
+        })
+        list.addView(divider())
+        list.addView(rowText("模块设置") { showModuleSettings() })
+        sc.addView(list)
+        body.addView(sc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        openPanel(box)
+    }
+
+    private fun showModuleSettings() {
+        val (box, body) = panel("模块设置")
+        val un = prefs.getBoolean("mod_unrestricted", false)
+        val sb = prefs.getBoolean("web_sandbox", false)
+        body.addView(rowText("停止限制模块：" + (if (un) "已关闭限制，不安全" else "限制开启，默认安全")) { confirmUnrestricted() })
+        body.addView(divider())
+        body.addView(rowText("启用网页沙箱隔离：" + (if (sb) "开" else "关，默认")) { toggleSandbox() })
+        openPanel(box)
+    }
+
+    private fun confirmUnrestricted() {
+        val (box, body) = panel("关闭「停止限制模块」？")
+        val t = TextView(this)
+        t.text = "原理：关闭后模块可以绕过 API 申请，直接接管网页内核与应用接口。\n\n风险：元模块与混合模块的 native 部分可以直接访问系统，恶意模块可能越权。\n\n性能：关闭限制后元模块省去 IPC 转发，性能损耗降低；API 模块与混合模块的托管区仍在沙箱中。\n\n开着的好处：所有模块都在沙箱里，只能使用申请的权限，最安全。\n关着的好处：元模块与混合模块的 native 区可以完整运行，性能更高，风险自负。"
+        t.setTextColor(Color.BLACK)
+        t.textSize = 13f
+        t.setLineSpacing(0f, 1.2f)
+        t.setPadding(dp(2), dp(8), dp(2), dp(8))
+        body.addView(t)
+        body.addView(rowText("我已理解并同意") {
+            prefs.edit().putBoolean("mod_unrestricted", true).apply()
+            Toast.makeText(this, "限制已关闭：模块可以绕过 API 申请", Toast.LENGTH_SHORT).show()
+            closePanel()
+        })
+        body.addView(divider())
+        body.addView(rowText("取消") { closePanel() })
+        openPanel(box)
+    }
+
+    private fun toggleSandbox() {
+        if (prefs.getBoolean("web_sandbox", false)) {
+            prefs.edit().putBoolean("web_sandbox", false).apply()
+            Toast.makeText(this, "已关闭网页沙箱隔离", Toast.LENGTH_SHORT).show()
+            closePanel()
+            return
+        }
+        val (box, body) = panel("启用网页沙箱隔离？")
+        val t = TextView(this)
+        t.text = "原理：开启后网页在不允许文件访问、不共享第三方 Cookie 的隔离环境中运行。\n\n性能损耗：每个页面使用更独立的缓存，内存占用增加，加载稍慢。\n\n开着的好处：网页更难互相影响，更难读取本地数据，安全性提高。\n关着的好处：性能更好，内存更省，这是主流浏览器的默认状态。"
+        t.setTextColor(Color.BLACK)
+        t.textSize = 13f
+        t.setLineSpacing(0f, 1.2f)
+        t.setPadding(dp(2), dp(8), dp(2), dp(8))
+        body.addView(t)
+        body.addView(rowText("启用") {
+            prefs.edit().putBoolean("web_sandbox", true).apply()
+            Toast.makeText(this, "已启用网页沙箱隔离", Toast.LENGTH_SHORT).show()
+            closePanel()
+        })
+        body.addView(divider())
+        body.addView(rowText("取消") { closePanel() })
+        openPanel(box)
+    }
+
+    private fun installUs(uri: Uri) {
+        try {
+            var manifest = ""
+            val ins = contentResolver.openInputStream(uri)
+            if (ins == null) { Toast.makeText(this, "读取文件失败", Toast.LENGTH_SHORT).show(); return }
+            val zis = java.util.zip.ZipInputStream(ins)
+            var e = zis.nextEntry
+            while (e != null) {
+                if (!e.isDirectory && e.name != null && e.name.endsWith("manifest.json") && e.name.count { it == '/' } <= 1) {
+                    manifest = zis.readBytes().toString(Charsets.UTF_8)
+                }
+                e = zis.nextEntry
+            }
+            zis.close()
+            if (manifest.isBlank()) {
+                Toast.makeText(this, "不是有效的 .us 模块：缺少 manifest.json", Toast.LENGTH_LONG).show()
+                return
+            }
+            val m = JSONObject(manifest)
+            val id = m.optString("id", "m" + System.currentTimeMillis())
+            val name = m.optString("name", id)
+            val ver = m.optString("version", "1.0")
+            val type = m.optString("type", m.optString("kind", "api"))
+            val perms = m.optJSONArray("permissions")?.toString() ?: "[]"
+            if (type != "api" && type != "meta" && type != "hybrid") {
+                Toast.makeText(this, "未知模块类型：" + type, Toast.LENGTH_LONG).show()
+                return
+            }
+            if (type != "api" && !prefs.getBoolean("mod_unrestricted", false)) {
+                Toast.makeText(this, "限制开启中：元模块与混合模块必须先关闭「停止限制模块」才能安装", Toast.LENGTH_LONG).show()
+                return
+            }
+            val arr = JSONArray(prefs.getString("modules", "[]"))
+            var exists = -1
+            for (i in 0 until arr.length()) if (arr.optJSONObject(i)?.optString("id") == id) exists = i
+            val o = JSONObject().put("id", id).put("name", name).put("version", ver).put("type", type).put("permissions", perms).put("t", System.currentTimeMillis())
+            if (exists >= 0) arr.put(exists, o) else arr.put(o)
+            prefs.edit().putString("modules", arr.toString()).apply()
+            Toast.makeText(this, "已安装模块：" + name + "，申请权限：" + perms, Toast.LENGTH_LONG).show()
+            showModules()
+        } catch (e: Exception) {
+            Toast.makeText(this, "安装失败：" + e.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun installUserScript(uri: Uri) {
+        try {
+            val ins = contentResolver.openInputStream(uri)
+            if (ins == null) { Toast.makeText(this, "读取失败", Toast.LENGTH_SHORT).show(); return }
+            val code = ins.bufferedReader().use { it.readText() }.take(200000)
+            ins.close()
+            val nm = Regex("@name\\s+(.+)").find(code)?.groupValues?.get(1)?.trim() ?: (uri.lastPathSegment ?: "用户脚本")
+            val arr = JSONArray(prefs.getString("userscripts", "[]"))
+            arr.put(JSONObject().put("name", nm).put("code", code).put("enabled", true))
+            prefs.edit().putString("userscripts", arr.toString()).apply()
+            Toast.makeText(this, "已导入脚本：" + nm, Toast.LENGTH_SHORT).show()
+            showUserScripts()
+        } catch (e: Exception) {
+            Toast.makeText(this, "导入失败：" + e.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showUserScripts() {
+        val (box, body) = panel("用户脚本")
+        val sc = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val arr = JSONArray(prefs.getString("userscripts", "[]"))
+        if (arr.length() == 0) list.addView(rowText("还没有用户脚本，导入 .user.js 即可生效"))
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val idx = i
+            list.addView(rowText((if (o.optBoolean("enabled", true)) "开 " else "关 ") + o.optString("name") + "\n点按开关，长按删除") {
+                o.put("enabled", !o.optBoolean("enabled", true))
+                arr.put(idx, o)
+                prefs.edit().putString("userscripts", arr.toString()).apply()
+                showUserScripts()
+            })
+            list.addView(divider())
+        }
+        list.addView(rowText("导入用户脚本 .user.js") {
+            try {
+                val i2 = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                i2.addCategory(Intent.CATEGORY_OPENABLE)
+                i2.type = "*/*"
+                startActivityForResult(i2, REQ_US)
+            } catch (e: Exception) { Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show() }
+            closePanel()
+        })
+        sc.addView(list)
+        body.addView(sc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        openPanel(box)
+    }
+
+    private fun injectUserScriptsTo(s: GeckoSession) {
+        try {
+            val arr = JSONArray(prefs.getString("userscripts", "[]"))
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (!o.optBoolean("enabled", true)) continue
+                val code = o.optString("code")
+                val js = "(function(){setTimeout(function(){try{" +
+                    "var GM_getValue=function(k,d){try{var v=localStorage.getItem('gm_'+k);return v===null?d:JSON.parse(v)}catch(e){return d}}," +
+                    "GM_setValue=function(k,v){try{localStorage.setItem('gm_'+k,JSON.stringify(v))}catch(e){}}," +
+                    "GM_deleteValue=function(k){try{localStorage.removeItem('gm_'+k)}catch(e){}};" +
+                    code + "}catch(e){}},900)})();"
+                s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
+            }
+        } catch (e: Exception) {}
     }
 
     override fun onBackPressed() {
