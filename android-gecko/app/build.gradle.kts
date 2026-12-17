@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.sourcepower.sprx.gecko"
+    namespace = "us.plus"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.sourcepower.sprx.gecko"
+        applicationId = "us.plus"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

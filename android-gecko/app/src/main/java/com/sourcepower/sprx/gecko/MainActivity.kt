@@ -1,4 +1,4 @@
-package com.sourcepower.sprx.gecko
+package us.plus
 
 import android.app.DownloadManager
 import android.content.Context
@@ -78,8 +78,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
         }
 
-        bar.addView(toolBtn("‹") { if (sessions[cur].canGoBack()) sessions[cur].goBack() })
-        bar.addView(toolBtn("›") { if (sessions[cur].canGoForward()) sessions[cur].goForward() })
+        bar.addView(toolBtn("‹") { navBack() })
+        bar.addView(toolBtn("›") { navForward() })
         bar.addView(toolBtn("⌂") { sessions[cur].loadUri(homeUrl) })
 
         urlBar = EditText(this).apply {
@@ -188,48 +188,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<GeckoSession.NavigationDelegate.AllowOrDeny>? {
-                val u = request.uri
-                val low = u.lowercase()
-                if (low.startsWith("http://") || low.startsWith("https://") || low.startsWith("about:") ||
-                    low.startsWith("file://") || low.startsWith("javascript:") || low.startsWith("data:")) return null
-                try {
-                    val it = if (low.startsWith("intent:")) Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
-                             else Intent(Intent.ACTION_VIEW, Uri.parse(u))
-                    it.addCategory(Intent.CATEGORY_BROWSABLE)
-                    startActivity(it)
-                } catch (e: Exception) {
-                    try {
-                        val it2 = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
-                        val fb = it2.getStringExtra("browser_fallback_url")
-                        if (!fb.isNullOrEmpty()) session.loadUri(fb)
-                        else Toast.makeText(this@MainActivity, "无法打开该链接", Toast.LENGTH_SHORT).show()
-                    } catch (e2: Exception) {
-                        Toast.makeText(this@MainActivity, "无法打开该链接", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                return GeckoResult.fromValue(GeckoSession.NavigationDelegate.AllowOrDeny.DENY)
-            }
-
-            override fun onLocationChange(session: GeckoSession, url: String?) {
+            override fun onLocationChange(session: GeckoSession, url: String?, permissions: List<GeckoSession.PermissionDelegate.ContentPermission>, isTopLevel: Boolean) {
+                recordUrl(session, url)
                 if (session === sessions.getOrNull(cur)) {
                     urlBar.setText(url ?: "")
                     urlBar.setSelection(urlBar.text.length)
                 }
-            }
-        }
-
-        s.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onProgress(session: GeckoSession, progress: Int) {
-                if (session === sessions.getOrNull(cur)) {
-                    val w = contentWrap.width
-                    val lp = progressLine.layoutParams
-                    lp.width = if (progress >= 100) 0 else (w * progress / 100)
-                    progressLine.layoutParams = lp
-                }
-            }
-            override fun onPageStart(session: GeckoSession, url: String?) {
-                if (prefs.getBoolean("dark", false)) applyDark(session)
             }
         }
 
@@ -245,6 +209,39 @@ class MainActivity : AppCompatActivity() {
         attachCurrent()
         s.loadUri(url)
     }
+    private val histMap = HashMap<GeckoSession, ArrayList<String>>()
+    private val posMap = HashMap<GeckoSession, Int>()
+
+    private fun recordUrl(s: GeckoSession, url: String?) {
+        if (url.isNullOrEmpty() || url == "about:blank") return
+        val h = histMap[s] ?: ArrayList<String>().also { histMap[s] = it }
+        var p = posMap[s] ?: 0
+        if (p >= h.size) p = h.size - 1
+        if (h.isEmpty() || h[p] != url) {
+            while (h.size > p + 1) h.removeAt(h.size - 1)
+            h.add(url)
+            posMap[s] = h.size - 1
+        }
+    }
+
+    private fun navBack() {
+        val s = sessions[cur]
+        val h = histMap[s] ?: return
+        val p = (posMap[s] ?: 0) - 1
+        if (p < 0) return
+        posMap[s] = p
+        s.loadUri(h[p])
+    }
+
+    private fun navForward() {
+        val s = sessions[cur]
+        val h = histMap[s] ?: return
+        val p = (posMap[s] ?: 0) + 1
+        if (p >= h.size) return
+        posMap[s] = p
+        s.loadUri(h[p])
+    }
+
     private fun attachCurrent() {
         geckoView.setSession(sessions[cur])
         tabBtn.text = sessions.size.toString()
@@ -537,7 +534,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (sessions[cur].canGoBack()) sessions[cur].goBack() else super.onBackPressed()
+        val h = histMap[sessions[cur]]
+        val p = posMap[sessions[cur]] ?: 0
+        if (h != null && p > 0) navBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {

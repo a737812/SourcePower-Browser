@@ -51,7 +51,7 @@ jobs:
       - name: Build (${{ matrix.flavor }})
         working-directory: app-win
         shell: pwsh
-        run: npx electron-builder --win nsis --${{ matrix.arch }} -p never
+        run: npx electron-builder --win nsis --${{ matrix.arch }} -p never -c.appId=${{ startsWith(matrix.flavor, 'latest') && 'us.plus' || 'us.lite' }}
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4

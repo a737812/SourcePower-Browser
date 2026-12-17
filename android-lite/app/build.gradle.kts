@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.sourcepower.browser"
+    namespace = "us.lite"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.sourcepower.browser"
+        applicationId = "us.lite"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

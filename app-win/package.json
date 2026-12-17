@@ -16,7 +16,7 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.sourcepower.sprx",
+    "appId": "us.lite",
     "productName": "Sprx",
     "copyright": "SourcePower",
     "files": [

@@ -1,4 +1,4 @@
-package com.sourcepower.browser
+package us.lite
 
 import android.app.Activity
 import android.app.AlertDialog
