@@ -679,6 +679,7 @@ class MainActivity : Activity() {
         }
         items.add("自定义 User-Agent"); acts.add { editUa() }
         items.add("下载记录"); acts.add { showDownloads() }
+        items.add("新建下载任务"); acts.add { newDownloadTask() }
         items.add("清除浏览数据"); acts.add { clearAll() }
         items.add("模块管理"); acts.add { showModules() }
         items.add("用户脚本"); acts.add { showUserScripts() }
@@ -722,6 +723,16 @@ class MainActivity : Activity() {
         val arr = getArr("dl_jobs")
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
+        val nb = TextView(this)
+        nb.text = "＋ 新建下载任务"
+        nb.setTextColor(Color.BLACK)
+        nb.textSize = 14f
+        nb.setPadding(dp(6), dp(10), dp(6), dp(10))
+        nb.setOnClickListener { newDownloadTask() }
+        body.addView(nb)
+        val nbLine = View(this)
+        nbLine.setBackgroundColor(Color.parseColor("#E6E6E6"))
+        body.addView(nbLine, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
         if (arr.length() == 0) {
             val t = TextView(this)
             t.text = "暂无下载记录"
