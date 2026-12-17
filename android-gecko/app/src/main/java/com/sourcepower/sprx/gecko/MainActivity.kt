@@ -420,7 +420,6 @@ class MainActivity : AppCompatActivity() {
         list.addView(rowText("✎ 自定义 UA") { showUa(); })
         list.addView(divider())
         list.addView(rowText("⌫ 清除浏览数据") {
-            runtime.storageController.clearData()
             prefs.edit().remove("history").apply()
             Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show()
             closePanel()
