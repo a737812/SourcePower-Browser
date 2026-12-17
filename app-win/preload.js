@@ -13,8 +13,13 @@ contextBridge.exposeInMainWorld('sprx', {
   winMin: () => ipcRenderer.invoke('win:min'),
   winMax: () => ipcRenderer.invoke('win:max'),
   winClose: () => ipcRenderer.invoke('win:close'),
+  dlConfirm: (url, name) => ipcRenderer.invoke('dl:confirm', { url, name }),
+  dlNew: (url, name) => ipcRenderer.invoke('dl:new', { url, name }),
+  dlDeleteFile: (p) => ipcRenderer.invoke('dl:deleteFile', p),
+  dlShowInFolder: (p) => ipcRenderer.invoke('dl:showInFolder', p),
   on: (ch, fn) => {
     if (ch === 'open-url') ipcRenderer.on('open-url', (e, u) => fn(u));
     if (ch === 'download-done') ipcRenderer.on('download-done', (e, n) => fn(n));
+    if (ch === 'dl-confirm') ipcRenderer.on('dl-confirm', (e, info) => fn(info));
   }
 });

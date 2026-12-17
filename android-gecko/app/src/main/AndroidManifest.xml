@@ -35,5 +35,10 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".FileUriProvider"
+            android:authorities="us.plus.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -29,6 +29,8 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -202,7 +204,7 @@ class MainActivity : AppCompatActivity() {
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {}
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-                download(response.uri)
+                confirmDownload(response.uri)
             }
         }
 
@@ -274,20 +276,6 @@ class MainActivity : AppCompatActivity() {
         sessions[cur].loadUri(target)
     }
 
-    private fun download(url: String) {
-        try {
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(url))
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            val id = dm.enqueue(req)
-            val arr = JSONArray(prefs.getString("downloads", "[]"))
-            arr.put(JSONObject().put("url", url).put("id", id).put("t", System.currentTimeMillis()))
-            prefs.edit().putString("downloads", arr.toString()).apply()
-            Toast.makeText(this, "开始下载", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "下载失败", Toast.LENGTH_SHORT).show()
-        }
-    }
 
     // ---------- 深色 ----------
     private fun applyDark(s: GeckoSession) {
@@ -411,6 +399,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "新标签生效", Toast.LENGTH_SHORT).show()
             closePanel()
         })
+        list.addView(divider())
+        list.addView(rowText("下载管理") { showDownloads() })
         list.addView(divider())
         list.addView(rowText("⌕ 页内查找") { showFind(); })
         list.addView(divider())
@@ -747,6 +737,331 @@ class MainActivity : AppCompatActivity() {
                 s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
             }
         } catch (e: Exception) {}
+    }
+
+
+    // ---------- 自研下载器 ----------
+    private val dlPaused = HashSet<Long>()
+    private val dlActive = HashMap<Long, Boolean>()
+    private val dlConn = HashMap<Long, HttpURLConnection>()
+
+    private fun gArr(key: String): JSONArray = try { JSONArray(prefs.getString(key, "[]")) } catch (e: Exception) { JSONArray() }
+    private fun gSave(key: String, a: JSONArray) { prefs.edit().putString(key, a.toString()).apply() }
+
+    private fun confirmDownload(url: String) {
+        val nm = whoName(url)
+        val (box, body) = panel("下载确认")
+        val t = TextView(this)
+        t.text = "链接：\n" + url + "\n\n文件名：" + nm + "\n\n请核对链接是否可信，确认后才会开始下载，避免被劫持到盗版文件。"
+        t.setTextColor(Color.BLACK)
+        t.textSize = 13f
+        t.setLineSpacing(0f, 1.2f)
+        t.setPadding(dp(2), dp(8), dp(2), dp(8))
+        body.addView(t)
+        body.addView(rowText("开始下载") { startDownload(url, nm); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("取消") { closePanel() })
+        openPanel(box)
+    }
+
+    private fun whoName(url: String): String {
+        val s1 = url.substringBefore('?').substringAfterLast('/', "")
+        return if (s1.isBlank()) ("download_" + System.currentTimeMillis()) else s1
+    }
+
+    private fun newDownloadTask() {
+        val (box, body) = panel("新建下载任务")
+        val e1 = EditText(this)
+        e1.hint = "下载链接，以 http 或 https 开头"
+        e1.setHintTextColor(Color.parseColor("#999999"))
+        e1.setTextColor(Color.BLACK)
+        e1.textSize = 13f
+        e1.setSingleLine(true)
+        e1.background = lineBg(Color.BLACK)
+        e1.setPadding(dp(6), dp(8), dp(6), dp(8))
+        body.addView(e1)
+        val e2 = EditText(this)
+        e2.hint = "文件名，可留空自动识别"
+        e2.setHintTextColor(Color.parseColor("#999999"))
+        e2.setTextColor(Color.BLACK)
+        e2.textSize = 13f
+        e2.setSingleLine(true)
+        e2.background = lineBg(Color.BLACK)
+        e2.setPadding(dp(6), dp(8), dp(6), dp(8))
+        body.addView(e2)
+        body.addView(rowText("下一步：确认下载") {
+            val u = e1.text.toString().trim()
+            if (u.isEmpty() || !(u.startsWith("http://") || u.startsWith("https://"))) {
+                Toast.makeText(this, "请输入以 http 或 https 开头的链接", Toast.LENGTH_SHORT).show()
+            } else {
+                var nm = e2.text.toString().trim()
+                if (nm.isEmpty()) nm = whoName(u)
+                closePanel()
+                confirmDownload2(u, nm)
+            }
+        })
+        openPanel(box)
+    }
+
+    private fun confirmDownload2(url: String, nm: String) {
+        val (box, body) = panel("下载确认")
+        val t = TextView(this)
+        t.text = "链接：\n" + url + "\n\n文件名：" + nm + "\n\n请核对链接是否可信，确认后才会开始下载。"
+        t.setTextColor(Color.BLACK)
+        t.textSize = 13f
+        t.setLineSpacing(0f, 1.2f)
+        t.setPadding(dp(2), dp(8), dp(2), dp(8))
+        body.addView(t)
+        body.addView(rowText("开始下载") { startDownload(url, nm); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("取消") { closePanel() })
+        openPanel(box)
+    }
+
+    private fun findJob(id: Long): Pair<JSONArray, Int> {
+        val arr = gArr("dl_jobs")
+        for (i in 0 until arr.length()) {
+            if (arr.optJSONObject(i)?.optLong("id") == id) return Pair(arr, i)
+        }
+        return Pair(arr, -1)
+    }
+
+    private fun updateJob(id: Long, done: Long, total: Long, state: String) {
+        val (arr, idx) = findJob(id)
+        if (idx < 0) return
+        val o = arr.optJSONObject(idx) ?: return
+        o.put("done", done)
+        if (total > 0) o.put("total", total)
+        o.put("state", state)
+        arr.put(idx, o)
+        gSave("dl_jobs", arr)
+    }
+
+    private fun startDownload(url: String, nameIn: String) {
+        try {
+            val dir = File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "sprx")
+            dir.mkdirs()
+            var nm = nameIn
+            if (nm.isBlank()) nm = whoName(url)
+            nm = nm.replace("/", "_")
+            var target = File(dir, nm)
+            if (target.exists()) target = File(dir, System.currentTimeMillis().toString() + "_" + nm)
+            val id = System.currentTimeMillis()
+            val arr = gArr("dl_jobs")
+            arr.put(JSONObject().put("id", id).put("url", url).put("name", target.name).put("path", target.absolutePath).put("total", 0L).put("done", 0L).put("state", "run").put("t", System.currentTimeMillis()))
+            gSave("dl_jobs", arr)
+            runDownload(id)
+            Toast.makeText(this, "开始下载：" + target.name, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "下载失败：" + e.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun runDownload(id: Long) {
+        if (dlActive[id] == true) return
+        val (arr, idx) = findJob(id)
+        if (idx < 0) return
+        val job = arr.optJSONObject(idx) ?: return
+        dlActive[id] = true
+        dlPaused.remove(id)
+        Thread {
+            var conn: HttpURLConnection? = null
+            var total = job.optLong("total")
+            try {
+                val path = job.optString("path")
+                val f = File(path)
+                var have = if (f.exists()) f.length() else 0L
+                conn = URL(job.optString("url")).openConnection() as HttpURLConnection
+                dlConn[id] = conn
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 Sprx/1.0")
+                if (have > 0) conn.setRequestProperty("Range", "bytes=" + have + "-")
+                val code = conn.responseCode
+                if (code == 416) { updateJob(id, have, have, "done"); return@Thread }
+                if (code != 200 && code != 206) { updateJob(id, have, total, "fail"); return@Thread }
+                if (code == 200) have = 0L
+                val cr = conn.getHeaderField("Content-Range")
+                val cl = conn.contentLengthLong
+                total = when {
+                    code == 206 && cr != null && cr.contains("/") -> cr.substringAfter("/").toLongOrNull() ?: total
+                    cl > 0 -> have + cl
+                    else -> total
+                }
+                updateJob(id, have, total, "run")
+                conn.inputStream.use { inp ->
+                    FileOutputStream(f, code == 206).use { out ->
+                        val buf = ByteArray(65536)
+                        var lastSave = System.currentTimeMillis()
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            have += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastSave > 500) {
+                                lastSave = now
+                                updateJob(id, have, total, "run")
+                            }
+                        }
+                    }
+                }
+                updateJob(id, have, if (total > 0) total else have, "done")
+            } catch (e: Exception) {
+                val done = if (File(job.optString("path")).exists()) File(job.optString("path")).length() else job.optLong("done")
+                updateJob(id, done, total, "pause")
+            } finally {
+                dlConn.remove(id)
+                dlActive.remove(id)
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    private fun pauseDownload(id: Long) {
+        dlPaused.add(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        val o = if (idx >= 0) arr.optJSONObject(idx) else null
+        if (o != null) updateJob(id, o.optLong("done"), o.optLong("total"), "pause")
+    }
+
+    private fun resumeDownload(id: Long) {
+        val p = findJob(id)
+        val o = p.first.optJSONObject(p.second)
+        updateJob(id, o?.optLong("done") ?: 0L, o?.optLong("total") ?: 0L, "run")
+        runDownload(id)
+    }
+
+    private fun cancelDownload(id: Long) {
+        dlPaused.add(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        if (idx >= 0) {
+            val o = arr.optJSONObject(idx)
+            if (o != null) try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            arr.remove(idx)
+            gSave("dl_jobs", arr)
+        }
+        Toast.makeText(this, "已取消下载", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun restartDownload(id: Long) {
+        dlPaused.remove(id)
+        try { dlConn[id]?.disconnect() } catch (e: Exception) {}
+        dlConn.remove(id)
+        dlActive.remove(id)
+        val (arr, idx) = findJob(id)
+        val o = if (idx >= 0) arr.optJSONObject(idx) else null
+        if (o != null) {
+            try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            updateJob(id, 0L, 0L, "run")
+            runDownload(id)
+        }
+    }
+
+    private fun removeDownload(id: Long) {
+        val (arr, idx) = findJob(id)
+        if (idx >= 0) { arr.remove(idx); gSave("dl_jobs", arr) }
+        showDownloads()
+    }
+
+    private fun openDownload(o: JSONObject) {
+        try {
+            val f = File(o.optString("path"))
+            if (!f.exists()) { Toast.makeText(this, "文件不存在", Toast.LENGTH_SHORT).show(); return }
+            val uri = Uri.parse("content://us.plus.files/" + Uri.encode(f.name))
+            val i = Intent(Intent.ACTION_VIEW)
+            i.setDataAndType(uri, mimeOf(f.name))
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(i, "用其他应用打开"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "没有可用的打开方式", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun mimeOf(name: String): String {
+        val e = name.substringAfterLast('.', "").lowercase()
+        return when (e) {
+            "apk" -> "application/vnd.android.package-archive"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "txt", "log", "md" -> "text/plain"
+            "html", "htm" -> "text/html"
+            "pdf" -> "application/pdf"
+            "mp4" -> "video/mp4"
+            "mp3" -> "audio/mpeg"
+            "zip" -> "application/zip"
+            "json" -> "application/json"
+            else -> "*/*"
+        }
+    }
+
+    private fun showDownloads() {
+        val (box, body) = panel("下载")
+        val sc = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(rowText("＋ 新建下载任务") { newDownloadTask() })
+        list.addView(divider())
+        val arr = gArr("dl_jobs")
+        if (arr.length() == 0) list.addView(rowText("暂无下载任务"))
+        for (i in arr.length() - 1 downTo 0) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optLong("id")
+            val nm = o.optString("name")
+            val st = o.optString("state")
+            val total = o.optLong("total")
+            val done = o.optLong("done")
+            val pct = if (total > 0) (done * 100 / total).toInt() else 0
+            val rv = rowText(nm + "\n" + st + " " + pct + "%") { dlMenu(o) }
+            rv.setOnLongClickListener { dlLongPress(o); true }
+            list.addView(rv)
+            list.addView(divider())
+        }
+        sc.addView(list)
+        body.addView(sc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        openPanel(box)
+    }
+
+    private fun dlMenu(o: JSONObject) {
+        val id = o.optLong("id")
+        val st = o.optString("state")
+        val (box, body) = panel(o.optString("name"))
+        if (st == "run") { body.addView(rowText("暂停") { pauseDownload(id); closePanel() }); body.addView(divider()) }
+        if (st == "pause" || st == "fail") { body.addView(rowText("继续") { resumeDownload(id); closePanel() }); body.addView(divider()) }
+        if (st == "done") { body.addView(rowText("用其他应用打开") { openDownload(o); closePanel() }); body.addView(divider()) }
+        if (st != "done") { body.addView(rowText("取消下载") { cancelDownload(id); closePanel() }); body.addView(divider()) }
+        body.addView(rowText("重新下载") { restartDownload(id); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("删除记录") { removeDownload(id); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("删除记录并删除本地文件") {
+            try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            removeDownload(id)
+            closePanel()
+        })
+        openPanel(box)
+    }
+
+    private fun dlLongPress(o: JSONObject) {
+        val id = o.optLong("id")
+        val (box, body) = panel(o.optString("name"))
+        body.addView(rowText("重新下载") { restartDownload(id); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("删除记录") { removeDownload(id); closePanel() })
+        body.addView(divider())
+        body.addView(rowText("删除记录并删除本地文件") {
+            try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            removeDownload(id)
+            closePanel()
+        })
+        openPanel(box)
     }
 
     override fun onBackPressed() {

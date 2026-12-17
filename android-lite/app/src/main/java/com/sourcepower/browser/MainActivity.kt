@@ -765,7 +765,7 @@ class MainActivity : Activity() {
         sheet("下载", sc)
     }
 
-    private fun sheet(title: String, content: View) {
+    private fun sheet(title: String, content: View): Dialog {
         val d = Dialog(this)
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -781,22 +781,53 @@ class MainActivity : Activity() {
         root.addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         d.setContentView(root)
         d.show()
+        return d
+    }
+
+    private fun sheetActions(title: String, rows: List<Pair<String, () -> Unit>>) {
+        val d = Dialog(this)
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.WHITE)
+        root.setPadding(dp(14), dp(14), dp(14), dp(14))
+        root.background = lineBg(Color.BLACK, 1, Color.WHITE)
+        val t = TextView(this)
+        t.text = title
+        t.textSize = 16f
+        t.setTextColor(Color.BLACK)
+        t.setPadding(0, 0, 0, dp(8))
+        root.addView(t)
+        for (p0 in rows) {
+            val tv = TextView(this)
+            tv.text = p0.first
+            tv.setTextColor(Color.BLACK)
+            tv.textSize = 14f
+            tv.setPadding(dp(6), dp(13), dp(6), dp(13))
+            tv.setOnClickListener { d.dismiss(); p0.second() }
+            root.addView(tv)
+            val dv = View(this)
+            dv.setBackgroundColor(Color.parseColor("#E6E6E6"))
+            root.addView(dv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        d.setContentView(root)
+        d.show()
     }
 
     private fun dlMenu(o: JSONObject) {
         val id = o.optLong("id")
         val st = o.optString("state")
-        val items = ArrayList<String>()
-        val acts = ArrayList<() -> Unit>()
-        if (st == "run") { items.add("暂停"); acts.add { pauseDownload(id) } }
-        if (st == "pause" || st == "fail") { items.add("继续"); acts.add { resumeDownload(id) } }
-        if (st == "done") {
-            items.add("用其他应用打开"); acts.add { openDownload(o) }
-        }
-        if (st != "done") { items.add("取消下载"); acts.add { cancelDownload(id) } }
-        items.add("重新下载"); acts.add { restartDownload(id) }
-        items.add("删除记录"); acts.add { removeDownload(id) }
-        AlertDialog.Builder(this).setTitle(o.optString("name")).setItems(items.toTypedArray()) { _, w -> acts[w]() }.show()
+        val rows = ArrayList<Pair<String, () -> Unit>>()
+        if (st == "run") rows.add(Pair("暂停") { pauseDownload(id) })
+        if (st == "pause" || st == "fail") rows.add(Pair("继续") { resumeDownload(id) })
+        if (st == "done") rows.add(Pair("用其他应用打开") { openDownload(o) })
+        if (st != "done") rows.add(Pair("取消下载") { cancelDownload(id) })
+        rows.add(Pair("重新下载") { restartDownload(id) })
+        rows.add(Pair("删除记录") { removeDownload(id) })
+        rows.add(Pair("删除记录并删除本地文件") {
+            try { File(o.optString("path")).delete() } catch (e: Exception) {}
+            removeDownload(id)
+        })
+        sheetActions(o.optString("name"), rows)
     }
 
     private val dlPaused = HashSet<Long>()
@@ -1082,25 +1113,28 @@ class MainActivity : Activity() {
             val hr = webView.hitTestResult
             val img = if (hr.type == android.webkit.WebView.HitTestResult.IMAGE_TYPE ||
                           hr.type == android.webkit.WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) hr.extra else null
-            val hit = webView.hitTestResult.extra ?: ""
+            val hit = hr.extra ?: ""
             if (!img.isNullOrEmpty()) {
-                val items = arrayOf("保存图片", "复制图片地址", "新标签页打开图片")
-                AlertDialog.Builder(this).setTitle("图片").setItems(items) { _, w ->
-                    when (w) {
-                        0 -> downloadImage(img)
-                        1 -> { val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; cm.setPrimaryClip(android.content.ClipData.newPlainText("url", img)); Toast.makeText(this, "已复制图片地址", Toast.LENGTH_SHORT).show() }
-                        else -> newTab(img)
-                    }
-                }.show()
+                sheetActions("图片", listOf(
+                    Pair("查看图片与下载") { confirmDownload(img, "sprx_" + System.currentTimeMillis() + ".img") },
+                    Pair("复制图片地址") {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", img))
+                        Toast.makeText(this, "已复制图片地址", Toast.LENGTH_SHORT).show()
+                    },
+                    Pair("新标签页打开图片") { newTab(img) }
+                ))
                 true
             } else if (hit.startsWith("http")) {
-                val items = arrayOf("复制链接地址", "新标签页打开")
-                AlertDialog.Builder(this).setTitle("链接").setItems(items) { _, w ->
-                    when (w) {
-                        0 -> { val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; cm.setPrimaryClip(android.content.ClipData.newPlainText("url", hit)); Toast.makeText(this, "已复制链接", Toast.LENGTH_SHORT).show() }
-                        else -> newTab(hit)
-                    }
-                }.show()
+                sheetActions("链接", listOf(
+                    Pair("复制链接地址") {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", hit))
+                        Toast.makeText(this, "已复制链接", Toast.LENGTH_SHORT).show()
+                    },
+                    Pair("新标签页打开") { newTab(hit) },
+                    Pair("下载此链接") { confirmDownload(hit, hit.substringBefore('?').substringAfterLast('/', "file")) }
+                ))
                 true
             } else false
         }

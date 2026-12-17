@@ -93,20 +93,51 @@ app.on('web-contents-created', (ev, contents) => {
 app.whenReady().then(() => {
   const ses = session.defaultSession;
   ses.setUserAgent(ses.getUserAgent().replace(/ Electron\/[\d.]+/, ''));
+  const confirmedDl = new Set();
+  const pendingName = new Map();
   ses.on('will-download', (event, item) => {
+    const url = item.getURL();
     const dir = app.getPath('downloads');
-    const target = path.join(dir, item.getFilename());
+    if (!confirmedDl.has(url)) {
+      event.preventDefault();
+      if (win && !win.isDestroyed()) win.webContents.send('dl-confirm', { url: url, filename: pendingName.get(url) || item.getFilename() });
+      return;
+    }
+    confirmedDl.delete(url);
+    const name = pendingName.get(url) || item.getFilename();
+    pendingName.delete(url);
+    const target = path.join(dir, name);
     item.setSavePath(target);
     item.once('done', (e, state) => {
       if (state === 'completed') {
         const st = readStore();
         const list = Array.isArray(st.downloads) ? st.downloads : [];
-        list.unshift({ name: item.getFilename(), path: target, size: item.getTotalBytes(), at: Date.now() });
+        list.unshift({ name: name, path: target, size: item.getTotalBytes(), at: Date.now(), url: url });
         mergeStore({ downloads: list.slice(0, 500) });
-        if (win && !win.isDestroyed()) win.webContents.send('download-done', item.getFilename());
+        if (win && !win.isDestroyed()) win.webContents.send('download-done', name);
       }
     });
   });
+  ipcMain.handle('dl:confirm', (e, { url, name }) => {
+    const u = String(url || '');
+    if (!/^https?:\/\//i.test(u)) return { ok: false, error: '链接不合法' };
+    if (name) pendingName.set(u, String(name).replace(/[\\/:*?"<>|]/g, '_'));
+    confirmedDl.add(u);
+    ses.downloadURL(u);
+    return { ok: true };
+  });
+  ipcMain.handle('dl:new', (e, { url, name }) => {
+    const u = String(url || '');
+    if (!/^https?:\/\//i.test(u)) return { ok: false, error: '链接不合法' };
+    if (name) pendingName.set(u, String(name).replace(/[\\/:*?"<>|]/g, '_'));
+    confirmedDl.add(u);
+    ses.downloadURL(u);
+    return { ok: true };
+  });
+  ipcMain.handle('dl:deleteFile', (e, p0) => {
+    try { fs.unlinkSync(String(p0 || '')); return { ok: true }; } catch (err) { return { ok: false, error: String(err.message || err) }; }
+  });
+  ipcMain.handle('dl:showInFolder', (e, p0) => { try { shell.showItemInFolder(String(p0 || '')); } catch (err) {} return true; });
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

@@ -212,6 +212,25 @@
     wv.addEventListener('did-navigate-in-page', function (e) { tab.url = e.url; updateOmni(); });
     wv.addEventListener('page-title-updated', function (e) { tab.title = e.title || tab.url; renderTabs(); });
     wv.addEventListener('update-target-url', function (e) { $('#status-u').textContent = e.url || ''; });
+    wv.addEventListener('context-menu', function (e) {
+      var p = e.params || {};
+      var img = p.srcURL || '';
+      if (!img) return;
+      panel('图片', [
+        '<div class="note" style="word-break:break-all">' + esc(img) + '</div>',
+        row('查看并下载图片', '', 'im-dl'),
+        row('复制图片地址', '', 'im-cp'),
+        row('新标签页打开图片', '', 'im-open')
+      ].join(''));
+      $('#panel-body').querySelectorAll('.row').forEach(function (el) {
+        el.onclick = function () {
+          var k = el.getAttribute('data-k');
+          if (k === 'im-dl') { closePanel(); dlConfirmPanel(img, img.split('?')[0].split('/').pop() || ('image_' + Date.now()), false); }
+          else if (k === 'im-cp') { S.copy(img); closePanel(); toast('已复制图片地址'); }
+          else { closePanel(); newTab(img); }
+        };
+      });
+    });
     wv.addEventListener('found-in-page', function (e) {
       var r = e.result || {};
       $('#find-c').textContent = r.matches ? (r.activeMatchOrdinal + '/' + r.matches) : '0';
@@ -343,6 +362,7 @@
       row('书签管理', '', 'm-bookmarks'),
       row('历史记录', 'Ctrl+H', 'm-history'),
       row('下载记录', '', 'm-downloads'),
+      row('新建下载任务', '', 'm-newdl'),
       row('页内查找', 'Ctrl+F', 'm-find'),
       row('翻译此页', '', 'm-translate'),
       row('AI 概述此页', '', 'm-ai'),
@@ -372,6 +392,7 @@
         else if (k === 'm-bookmarks') showBookmarks();
         else if (k === 'm-history') showHistory();
         else if (k === 'm-downloads') showDownloads();
+        else if (k === 'm-newdl') newDownloadPanel();
         else if (k === 'm-find') openFind();
         else if (k === 'm-translate') translatePage();
         else if (k === 'm-ai') aiSummary();
@@ -417,15 +438,84 @@
     });
   }
 
+  function dlConfirmPanel(url, name, viaNew) {
+    panel('下载确认', '<div class="form">' +
+      '<div class="note">链接</div><div class="row" style="word-break:break-all">' + esc(url) + '</div>' +
+      '<div class="note">文件名</div><div class="row">' + esc(name || '') + '</div>' +
+      '<div class="note">请核对链接是否可信，确认后才会开始下载，避免被劫持到盗版文件。</div>' +
+      '<button class="btn" id="dlc-ok">开始下载</button><button class="btn" id="dlc-no">取消</button></div>');
+    $('#dlc-ok').onclick = function () {
+      closePanel();
+      if (viaNew) S.dlNew(url, name || ''); else S.dlConfirm(url, name || '');
+      toast('开始下载：' + (name || url));
+    };
+    $('#dlc-no').onclick = function () { closePanel(); };
+  }
+
+  function newDownloadPanel() {
+    panel('新建下载任务', '<div class="form">' +
+      '<div class="note">下载链接，以 http 或 https 开头</div><input id="ndl-u" placeholder="https://..." style="border:1px solid #000;height:34px;padding:0 8px;width:100%">' +
+      '<div class="note">文件名，可留空自动识别</div><input id="ndl-n" placeholder="文件名" style="border:1px solid #000;height:34px;padding:0 8px;width:100%">' +
+      '<button class="btn" id="ndl-go">下一步：确认下载</button></div>');
+    $('#ndl-go').onclick = function () {
+      var u = $('#ndl-u').value.trim(), n = $('#ndl-n').value.trim();
+      if (!/^https?:\/\//i.test(u)) { toast('请输入以 http 或 https 开头的链接'); return; }
+      if (!n) n = u.split('?')[0].split('/').pop() || ('download_' + Date.now());
+      closePanel();
+      dlConfirmPanel(u, n, true);
+    };
+  }
+
   function showDownloads() {
     var d = store.downloads || [];
-    var html = d.length ? d.map(function (x) {
-      return '<div class="row"><span class="g">' + esc(x.name) + '</span><span class="d">' + Math.round((x.size || 0) / 1024) + ' KB</span>' +
-        '<button data-p="' + esc(x.path) + '">目录</button></div>';
-    }).join('') : '<div class="note">暂无下载</div>';
+    var html = '<div class="row" data-act="new"><span class="g">＋ 新建下载任务</span><span style="width:14px;text-align:right;color:#bbb">›</span></div>' +
+      (d.length ? d.map(function (x, i) {
+        return '<div class="row" data-idx="' + i + '"><span class="g">' + esc(x.name) + '</span><span class="d">' + Math.round((x.size || 0) / 1024) + ' KB</span><span style="width:14px;text-align:right;color:#bbb">›</span></div>';
+      }).join('') : '<div class="note">暂无下载</div>');
     panel('DOWNLOADS', html);
-    $('#panel-body').querySelectorAll('[data-p]').forEach(function (btn) {
-      btn.onclick = function () { S.openExternal('file:///' + String(btn.getAttribute('data-p')).replace(/\\/g, '/')); };
+    $('#panel-body').querySelectorAll('.row').forEach(function (el) {
+      var act = el.getAttribute('data-act');
+      var idx = el.getAttribute('data-idx');
+      if (act === 'new') { el.onclick = function () { closePanel(); newDownloadPanel(); }; return; }
+      if (idx === null) return;
+      var x = (store.downloads || [])[+idx];
+      el.onclick = function () { if (x && x.path) S.openExternal('file:///' + String(x.path).replace(/\\/g, '/')); };
+      el.oncontextmenu = function (e) { e.preventDefault(); e.stopPropagation(); dlItemMenu(x, +idx); };
+    });
+  }
+
+  function dlItemMenu(x, idx) {
+    panel('下载任务', [
+      '<div class="note" style="word-break:break-all">' + esc(x.name) + '</div>',
+      row('重新下载', '', 'dl-redl'),
+      row('删除记录', '', 'dl-del'),
+      row('删除记录并删除本地文件', '', 'dl-delfile')
+    ].join(''));
+    $('#panel-body').querySelectorAll('.row').forEach(function (el) {
+      el.onclick = function () {
+        var k = el.getAttribute('data-k');
+        if (k === 'dl-redl') {
+          closePanel();
+          if (!x.url) { toast('缺少原始链接，请用新建下载任务'); return; }
+          dlConfirmPanel(x.url, x.name, true);
+        } else if (k === 'dl-del') {
+          var arr = (store.downloads || []).slice();
+          arr.splice(idx, 1);
+          store.downloads = arr;
+          save({ downloads: arr });
+          closePanel();
+          showDownloads();
+        } else if (k === 'dl-delfile') {
+          S.dlDeleteFile(x.path || '');
+          var arr2 = (store.downloads || []).slice();
+          arr2.splice(idx, 1);
+          store.downloads = arr2;
+          save({ downloads: arr2 });
+          closePanel();
+          toast('已删除记录与本地文件');
+          showDownloads();
+        }
+      };
     });
   }
 
@@ -711,6 +801,7 @@
 
   if (S) S.on('open-url', function (u) { newTab(u); });
   if (S) S.on('download-done', function (n) { toast('下载完成：' + n); });
+  if (S) S.on('dl-confirm', function (info) { dlConfirmPanel(info.url || '', info.filename || '', false); });
 
   /* ---------- 启动 ---------- */
   S.getStore().then(function (st) {
