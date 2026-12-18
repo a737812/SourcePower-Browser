@@ -193,7 +193,10 @@ class MainActivity : AppCompatActivity() {
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(session: GeckoSession, url: String?, permissions: List<GeckoSession.PermissionDelegate.ContentPermission>, isTopLevel: Boolean) {
                 recordUrl(session, url)
-                if (isTopLevel && url != null && url.startsWith("http")) injectUserScriptsTo(session)
+                if (isTopLevel && url != null && url.startsWith("http")) {
+                    injectUserScriptsTo(session)
+                    injectConsoleHook(session)
+                }
                 if (session === sessions.getOrNull(cur)) {
                     urlBar.setText(url ?: "")
                     urlBar.setSelection(urlBar.text.length)
@@ -205,6 +208,15 @@ class MainActivity : AppCompatActivity() {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (title != null && title.startsWith("SPRX_COL|")) {
                     handleTranslateCollected(session, title.substring(9))
+                    return
+                }
+                if (title != null && title.startsWith("SPRX_LOG|")) {
+                    session.loadUri("javascript:" + java.net.URLEncoder.encode("(function(){try{document.title=document.title.replace(/^SPRX_LOG.*$/,'');}catch(e){}})();", "UTF-8").replace("+", "%20"))
+                    val raw = try { java.net.URLDecoder.decode(title.substring(9), "UTF-8") } catch (e: Exception) { "[]" }
+                    val arr = try { JSONArray(raw) } catch (e: Exception) { JSONArray() }
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) sb.append(arr.optString(i)).append("\n")
+                    textPanel("内置控制台", if (sb.isEmpty()) "控制台为空，先打开开发者调试开关并刷新页面" else sb.toString())
                 }
             }
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
@@ -441,6 +453,10 @@ class MainActivity : AppCompatActivity() {
         list.addView(rowText("文 A 翻译此页") {
             translate(curUrl()); closePanel()
         })
+        list.addView(divider())
+        list.addView(rowText("内置控制台") { showConsole(); closePanel() })
+        list.addView(divider())
+        list.addView(rowText("开发者调试：" + (if (prefs.getBoolean("devtools", false)) "开" else "关")) { toggleDevtools() })
         list.addView(divider())
         list.addView(rowText("AI 概述") { aiSummary() })
         list.addView(divider())
@@ -947,6 +963,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun runDownload(id: Long) {
         if (dlActive[id] == true) return
+        if (dlActive.size >= prefs.getInt("dl_parallel", 1).coerceIn(1, 4)) return
         val (arr, idx) = findJob(id)
         if (idx < 0) return
         val job = arr.optJSONObject(idx) ?: return
@@ -1002,6 +1019,7 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 dlConn.remove(id)
                 dlActive.remove(id)
+                scheduleDl()
             }
         }.also { it.isDaemon = true }.start()
     }
@@ -1301,6 +1319,48 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
             } else Toast.makeText(this, "拉取失败 " + code, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+
+    private fun injectConsoleHook(s: GeckoSession) {
+        if (!prefs.getBoolean("devtools", false)) return
+        val js = "(function(){setTimeout(function(){try{if(window.__sprxC)return;window.__sprxC=1;window.__sprxLogs=[];" +
+            "var ks=['log','warn','error'];for(var i=0;i<ks.length;i++){(function(k){var o=console[k];console[k]=function(){try{window.__sprxLogs.push('['+k+'] '+Array.prototype.slice.call(arguments).join(' '));if(window.__sprxLogs.length>150)window.__sprxLogs.shift()}catch(e){};try{o.apply(console,arguments)}catch(e){}}})(ks[i])}" +
+            "window.addEventListener('error',function(e){try{window.__sprxLogs.push('[error] '+e.message+' @'+(e.lineno||0))}catch(x){}});}catch(e){}},900)})();"
+        s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
+    }
+
+    private fun showConsole() {
+        val s = sessions[cur]
+        val js = "document.title='SPRX_LOG|'+encodeURIComponent(JSON.stringify(window.__sprxLogs||[]))"
+        s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
+    }
+
+    private fun toggleDevtools() {
+        val on = !prefs.getBoolean("devtools", false)
+        prefs.edit().putBoolean("devtools", on).apply()
+        Toast.makeText(this, "开发者调试：" + (if (on) "开" else "关") + "，刷新页面后生效", Toast.LENGTH_SHORT).show()
+        closePanel()
+    }
+
+    private fun cycleParallel() {
+        val cur = prefs.getInt("dl_parallel", 1)
+        val next = if (cur >= 4) 1 else cur + 1
+        prefs.edit().putInt("dl_parallel", next).apply()
+        Toast.makeText(this, "同时下载任务数：" + next, Toast.LENGTH_SHORT).show()
+        scheduleDl()
+        showDownloads()
+    }
+
+    private fun scheduleDl() {
+        val lim = prefs.getInt("dl_parallel", 1).coerceIn(1, 4)
+        val arr = gArr("dl_jobs")
+        for (i in 0 until arr.length()) {
+            if (dlActive.size >= lim) break
+            val o = arr.optJSONObject(i) ?: continue
+            val jid = o.optLong("id")
+            if (o.optString("state") == "run" && dlActive[jid] != true) runDownload(jid)
         }
     }
 

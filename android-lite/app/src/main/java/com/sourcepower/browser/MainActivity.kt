@@ -680,6 +680,7 @@ class MainActivity : Activity() {
         items.add("自定义 User-Agent"); acts.add { editUa() }
         items.add("下载记录"); acts.add { showDownloads() }
         items.add("新建下载任务"); acts.add { newDownloadTask() }
+        items.add("下载同时任务数：" + prefs.getInt("dl_parallel", 1)); acts.add { cycleParallel() }
         items.add("清除浏览数据"); acts.add { clearAll() }
         items.add("模块管理"); acts.add { showModules() }
         items.add("用户脚本"); acts.add { showUserScripts() }
@@ -883,6 +884,7 @@ class MainActivity : Activity() {
 
     private fun runDownload(id: Long) {
         if (dlActive[id] == true) return
+        if (dlActive.size >= prefs.getInt("dl_parallel", 1).coerceIn(1, 4)) return
         val (arr, idx) = findJob(id)
         if (idx < 0) return
         val job = arr.optJSONObject(idx) ?: return
@@ -939,6 +941,7 @@ class MainActivity : Activity() {
             } finally {
                 dlConn.remove(id)
                 dlActive.remove(id)
+                scheduleDl()
             }
         }.also { it.isDaemon = true }.start()
     }
@@ -1570,6 +1573,26 @@ class MainActivity : Activity() {
         prefs.edit().putBoolean("devtools", on).apply()
         WebView.setWebContentsDebuggingEnabled(on)
         Toast.makeText(this, "开发者调试：" + (if (on) "开" else "关"), Toast.LENGTH_SHORT).show()
+    }
+
+
+    private fun scheduleDl() {
+        val lim = prefs.getInt("dl_parallel", 1).coerceIn(1, 4)
+        val arr = getArr("dl_jobs")
+        for (i in 0 until arr.length()) {
+            if (dlActive.size >= lim) break
+            val o = arr.optJSONObject(i) ?: continue
+            val jid = o.optLong("id")
+            if (o.optString("state") == "run" && dlActive[jid] != true) runDownload(jid)
+        }
+    }
+
+    private fun cycleParallel() {
+        val cur = prefs.getInt("dl_parallel", 1)
+        val next = if (cur >= 4) 1 else cur + 1
+        prefs.edit().putInt("dl_parallel", next).apply()
+        Toast.makeText(this, "同时下载任务数：" + next, Toast.LENGTH_SHORT).show()
+        scheduleDl()
     }
 
     override fun onBackPressed() {
