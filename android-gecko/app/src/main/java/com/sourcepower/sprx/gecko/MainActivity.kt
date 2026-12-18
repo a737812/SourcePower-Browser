@@ -202,7 +202,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         s.contentDelegate = object : GeckoSession.ContentDelegate {
-            override fun onTitleChange(session: GeckoSession, title: String?) {}
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                if (title != null && title.startsWith("SPRX_COL|")) {
+                    handleTranslateCollected(session, title.substring(9))
+                }
+            }
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 confirmDownload(response.uri)
             }
@@ -438,6 +442,10 @@ class MainActivity : AppCompatActivity() {
             translate(curUrl()); closePanel()
         })
         list.addView(divider())
+        list.addView(rowText("AI 概述") { aiSummary() })
+        list.addView(divider())
+        list.addView(rowText("账号与云同步") { showAccount() })
+        list.addView(divider())
         list.addView(rowText("模块") { showModules() })
         list.addView(divider())
         list.addView(rowText("用户脚本") { showUserScripts() })
@@ -544,19 +552,69 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun translate(url: String) {
-        if (url.isBlank()) return
+        val s = sessions[cur]
+        val js = "(function(){try{var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);" +
+            "var a=[],n,skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,CODE:1,PRE:1,OPTION:1};" +
+            "while((n=w.nextNode())){var p=n.parentNode;if(!p||p.nodeType!==1)continue;if(skip[p.tagName])continue;" +
+            "var t=n.nodeValue;if(!t||!t.trim())continue;a.push(n);if(a.length>=40)break;}" +
+            "window.__sprxNodes=a;" +
+            "var out=a.map(function(x){return x.nodeValue.replace(/\\s+/g,' ').trim();});" +
+            "document.title='SPRX_COL|'+encodeURIComponent(JSON.stringify(out));}catch(e){}})();"
+        s.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
+        Toast.makeText(this, "正在翻译本页…", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleTranslateCollected(session: GeckoSession, payload: String) {
+        val raw = try { java.net.URLDecoder.decode(payload, "UTF-8") } catch (e: Exception) { return }
+        val arr = try { JSONArray(raw) } catch (e: Exception) { return }
+        if (arr.length() == 0) return
+        session.loadUri("javascript:" + java.net.URLEncoder.encode("(function(){try{document.title=document.title.replace(/^SPRX_COL.*$/,'');}catch(e){}})();", "UTF-8").replace("+", "%20"))
+        val outputs = arrayOfNulls<String>(arr.length())
+        translateBatch(session, arr, 0, outputs)
+    }
+
+    private fun translateBatch(session: GeckoSession, src: JSONArray, start: Int, outputs: Array<String?>) {
+        if (start >= src.length()) {
+            val ar = JSONArray()
+            for (x in outputs) ar.put(x ?: "")
+            val js = "(function(){var a=window.__sprxNodes||[],t=" + ar.toString() + ";var c=0;for(var i=0;i<a.length&&i<t.length;i++){if(t[i]){a[i].nodeValue=t[i];c++;}}return c;})();"
+            session.loadUri("javascript:" + java.net.URLEncoder.encode(js, "UTF-8").replace("+", "%20"))
+            Toast.makeText(this, "已翻译本页", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val idxs = ArrayList<Int>()
+        val parts = ArrayList<String>()
+        var total = 0
+        var i = start
+        while (i < src.length()) {
+            val t = src.optString(i, "")
+            if (total + t.length > 400 && idxs.isNotEmpty()) break
+            idxs.add(i)
+            parts.add(t)
+            total += t.length + 1
+            i++
+        }
+        val q = parts.joinToString("\n")
         Thread {
+            var txt = ""
             try {
-                val target = "https://sprx.us.ci/api/translate?u=" + Uri.encode(url) + "&to=zh"
-                val conn = URL(target).openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
+                val conn = URL("https://sprx.us.ci/api/translate?q=" + java.net.URLEncoder.encode(q, "UTF-8") + "&to=zh").openConnection() as HttpURLConnection
+                conn.connectTimeout = 10000
+                conn.readTimeout = 15000
                 val body = conn.inputStream.bufferedReader().readText()
-                runOnUiThread {
-                    Toast.makeText(this, if (body.contains("\"translated\"")) "翻译完成，可在官网查看" else "翻译服务繁忙", Toast.LENGTH_SHORT).show()
+                val j = JSONObject(body)
+                if (j.optBoolean("ok")) txt = j.optString("text")
+            } catch (e: Exception) {}
+            runOnUiThread {
+                if (txt.isNotEmpty()) {
+                    val lines = txt.split("\n")
+                    if (lines.size == idxs.size) {
+                        for (k in idxs.indices) outputs[idxs[k]] = lines[k]
+                    } else {
+                        outputs[idxs[0]] = txt
+                    }
                 }
-            } catch (e: Exception) {
-                runOnUiThread { Toast.makeText(this, "翻译失败", Toast.LENGTH_SHORT).show() }
+                translateBatch(session, src, i, outputs)
             }
         }.start()
     }
@@ -1092,6 +1150,158 @@ class MainActivity : AppCompatActivity() {
             closePanel()
         })
         openPanel(box)
+    }
+
+
+    private fun apiCall(method: String, path: String, body: String?, token: String?, cb: (Int, String) -> Unit) {
+        Thread {
+            var code = 0
+            var text = ""
+            try {
+                val c = URL("https://sprx.us.ci" + path).openConnection() as HttpURLConnection
+                c.requestMethod = method
+                c.connectTimeout = 10000
+                c.readTimeout = 15000
+                c.setRequestProperty("User-Agent", "Sprx/1.0 AndroidGecko")
+                if (token != null) c.setRequestProperty("Authorization", "Bearer " + token)
+                if (body != null) {
+                    c.doOutput = true
+                    c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                code = c.responseCode
+                val st = if (code in 200..299) c.inputStream else c.errorStream
+                text = st?.bufferedReader()?.use { it.readText() } ?: ""
+            } catch (e: Exception) { text = e.toString() }
+            runOnUiThread { cb(code, text) }
+        }.start()
+    }
+
+    private fun textPanel(title: String, text: String) {
+        val (box, body) = panel(title)
+        val sc = ScrollView(this)
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(Color.BLACK)
+        tv.textSize = 13f
+        tv.setLineSpacing(0f, 1.25f)
+        tv.setPadding(dp(2), dp(8), dp(2), dp(8))
+        sc.addView(tv)
+        body.addView(sc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        openPanel(box)
+    }
+
+    private fun aiSummary() {
+        val q = if (curUrl().isNotEmpty()) curUrl() else urlBar.text.toString()
+        if (q.isEmpty()) return
+        Toast.makeText(this, "正在生成 AI 概述…", Toast.LENGTH_SHORT).show()
+        apiCall("GET", "/api/ai?q=" + Uri.encode(q) + "&hl=zh", null, null) { code, text ->
+            try {
+                val j = JSONObject(text)
+                val a = j.optString("answer", j.optString("text", ""))
+                if (a.isEmpty()) Toast.makeText(this, "AI 暂无回答", Toast.LENGTH_SHORT).show()
+                else textPanel("AI 概述", a)
+            } catch (e: Exception) { Toast.makeText(this, "AI 请求失败 " + code, Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    private fun showAccount() {
+        val (box, body) = panel("账号与云同步")
+        val tok = prefs.getString("token", "") ?: ""
+        val user = prefs.getString("user", "") ?: ""
+        if (tok.isEmpty()) {
+            body.addView(rowText("登录 SourcePower 账号") { showAuth(false) })
+            body.addView(divider())
+            body.addView(rowText("注册 SourcePower 账号") { showAuth(true) })
+        } else {
+            body.addView(rowText("已登录：" + user))
+            body.addView(divider())
+            body.addView(rowText("上传同步到云端") { syncUp(); closePanel() })
+            body.addView(divider())
+            body.addView(rowText("从云端拉取数据") { syncDown(); closePanel() })
+            body.addView(divider())
+            body.addView(rowText("退出登录") {
+                prefs.edit().remove("token").remove("user").apply()
+                Toast.makeText(this, "已退出登录", Toast.LENGTH_SHORT).show()
+                closePanel()
+            })
+        }
+        openPanel(box)
+    }
+
+    private fun showAuth(isReg: Boolean) {
+        val (box, body) = panel(if (isReg) "注册 SourcePower 账号" else "登录 SourcePower 账号")
+        val e1 = EditText(this)
+        e1.hint = "用户名 3 到 20 位"
+        e1.setTextColor(Color.BLACK)
+        e1.background = lineBg(Color.BLACK)
+        e1.setPadding(dp(6), dp(8), dp(6), dp(8))
+        body.addView(e1)
+        val e2 = EditText(this)
+        e2.hint = "密码 6 到 64 位"
+        e2.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        e2.setTextColor(Color.BLACK)
+        e2.background = lineBg(Color.BLACK)
+        e2.setPadding(dp(6), dp(8), dp(6), dp(8))
+        body.addView(e2)
+        val e3 = EditText(this)
+        e3.hint = "确认密码"
+        e3.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        e3.setTextColor(Color.BLACK)
+        e3.background = lineBg(Color.BLACK)
+        e3.setPadding(dp(6), dp(8), dp(6), dp(8))
+        if (isReg) body.addView(e3)
+        body.addView(rowText(if (isReg) "注册并登录" else "登录") {
+            val un = e1.text.toString().trim()
+            val pw = e2.text.toString()
+            val cf = e3.text.toString()
+            if (un.isEmpty() || pw.isEmpty()) { Toast.makeText(this, "请填写用户名和密码", Toast.LENGTH_SHORT).show(); return@rowText }
+            if (isReg && pw != cf) { Toast.makeText(this, "两次输入的密码不一致", Toast.LENGTH_SHORT).show(); return@rowText }
+            if (isReg && pw.length < 6) { Toast.makeText(this, "密码长度需为 6 到 64 位", Toast.LENGTH_SHORT).show(); return@rowText }
+            val obj = JSONObject().put("username", un).put("password", pw)
+            if (isReg) obj.put("confirm", cf)
+            apiCall("POST", if (isReg) "/api/auth/register" else "/api/auth/login", obj.toString(), null) { code, text ->
+                try {
+                    val j = JSONObject(text)
+                    if (j.optBoolean("ok")) {
+                        prefs.edit().putString("token", j.optString("token")).putString("user", j.optJSONObject("user")?.optString("username") ?: un).apply()
+                        Toast.makeText(this, if (isReg) "注册成功，已登录" else "登录成功", Toast.LENGTH_SHORT).show()
+                        closePanel()
+                    } else Toast.makeText(this, j.optString("error", "操作失败"), Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { Toast.makeText(this, "网络异常 " + code, Toast.LENGTH_LONG).show() }
+            }
+        })
+        openPanel(box)
+    }
+
+    private fun syncUp() {
+        val tok = prefs.getString("token", "") ?: ""
+        if (tok.isEmpty()) { Toast.makeText(this, "请先登录", Toast.LENGTH_SHORT).show(); return }
+        val obj = JSONObject()
+        obj.put("bookmarks", JSONArray(prefs.getString("bookmarks", "[]")))
+        obj.put("history", JSONArray(prefs.getString("history", "[]")))
+        obj.put("settings", JSONObject().put("dark", prefs.getBoolean("dark", false)).put("private", prefs.getBoolean("private", false)))
+        apiCall("PUT", "/api/sync", obj.toString(), tok) { code, text ->
+            if (code == 200) Toast.makeText(this, "已上传到云端", Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this, "同步失败 " + code, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun syncDown() {
+        val tok = prefs.getString("token", "") ?: ""
+        if (tok.isEmpty()) { Toast.makeText(this, "请先登录", Toast.LENGTH_SHORT).show(); return }
+        apiCall("GET", "/api/sync", null, tok) { code, text ->
+            if (code == 200) {
+                try {
+                    val d = JSONObject(text).optJSONObject("data")
+                    if (d == null) { Toast.makeText(this, "云端暂无数据", Toast.LENGTH_SHORT).show(); return@apiCall }
+                    val ed = prefs.edit()
+                    d.optJSONArray("bookmarks")?.let { ed.putString("bookmarks", it.toString()) }
+                    d.optJSONArray("history")?.let { ed.putString("history", it.toString()) }
+                    ed.apply()
+                    Toast.makeText(this, "已从云端拉取", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { Toast.makeText(this, "数据解析失败", Toast.LENGTH_SHORT).show() }
+            } else Toast.makeText(this, "拉取失败 " + code, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onBackPressed() {
